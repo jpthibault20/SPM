@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Parcours SPM</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <aside id="panneau">
+    <h1 id="titre"></h1>
+
+    <section id="filtres">
+      <div id="brouillons"></div>
+      <h2>Jours</h2>
+      <div id="jours"></div>
+      <p class="ordi"><button data-vue="profil">Profil</button> <button data-vue="horaires">Villages et horaires</button></p>
+
+      <h2>Types de point <span class="liens"><button id="types-tous">tous</button> <button id="types-aucun">aucun</button></span></h2>
+      <div id="types"></div>
+
+      <h2>Fond de carte</h2>
+      <label><input type="radio" name="fond" value="plan" checked> Plan</label>
+      <label><input type="radio" name="fond" value="photo"> Photo aérienne</label>
+
+      <h2>Export</h2>
+      <p>
+        <select id="format" aria-label="Format du PDF"><option>A4</option><option>A3</option></select>
+        <button id="pdf">Carte en PDF</button>
+        <button id="csv">Liste en CSV</button>
+      </p>
+      <p><button id="fiches">Toutes les fiches signaleur</button></p>
+
+      <h2>Modifier <span class="liens"><button id="aide-modifier">comment faire ?</button></span></h2>
+      <p>
+        <button id="ajouter">Ajouter des points</button>
+        <button id="modifier">Modifier les points</button>
+      </p>
+      <p>
+        <select id="import-jour" aria-label="Jour concerné par l'import"></select>
+        <button id="importer">Importer un GPX</button>
+        <input type="file" id="fichier" accept=".gpx,.kml,.kmz,.json" hidden>
+      </p>
+    </section>
+
+    <section id="points">
+      <h2>Points <span id="total"></span></h2>
+      <input type="search" id="recherche" placeholder="Référence (S12) ou consigne" aria-label="Rechercher un point">
+      <div id="liste"></div>
+    </section>
+  </aside>
+
+  <main>
+    <div id="barre" hidden></div>
+    <div id="cadre">
+      <div id="message" role="status" hidden></div>
+      <button id="tout-voir">Tout voir</button>
+      <div id="carte"></div>
+    </div>
+    <div id="tiroir" hidden></div>
+  </main>
+
+  <nav id="onglets">
+    <button data-vue="filtres">Filtres</button>
+    <button data-vue="points">Points</button>
+    <button data-vue="profil">Profil</button>
+    <button data-vue="horaires">Horaires</button>
+    <button data-vue="">Carte</button>
+  </nav>
+
+  <dialog id="explication">
+    <h2>Proposer une modification</h2>
+    <p>Vous pouvez essayer sans crainte : vos changements ne sont visibles que sur votre appareil, rien ne change pour les autres.</p>
+    <ol>
+      <li><b>Faites vos changements</b> sur la carte ou dans les horaires.</li>
+      <li><b>Téléchargez le fichier.</b> Un cadre rouge apparaît en haut du panneau<span class="mobile">, dans l'onglet Filtres</span>. Appuyez sur son bouton « Télécharger ». Le fichier arrive dans vos téléchargements. Il n'y a pas besoin de l'ouvrir.</li>
+      <li><b>Envoyez ce fichier par mail</b>, en pièce jointe, à <a id="contact"></a>. Dites en une phrase ce que vous avez changé.</li>
+    </ol>
+    <p>Votre proposition sera vérifiée, puis ajoutée au site pour tout le monde.</p>
+    <p>Si vous changez plusieurs jours, il y a un fichier à envoyer pour chaque jour.</p>
+    <form method="dialog">
+      <button value="ok" autofocus>J'ai compris</button>
+      <button value="" id="explication-annuler">Annuler</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

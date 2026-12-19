@@ -1,0 +1,114 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; font: 14px/1.4 Arial, Helvetica, sans-serif; color: #000; background: #fff; }
+
+#panneau { width: 330px; flex: none; display: flex; flex-direction: column; border-right: 1px solid #999; }
+h1 { font-size: 17px; margin: 0; padding: 8px 10px; border-bottom: 1px solid #999; }
+h2 { font-size: 14px; margin: 12px 0 4px; }
+h2:first-child { margin-top: 0; }
+section { padding: 8px 10px; overflow-y: auto; }
+#filtres { flex: none; max-height: 70%; border-bottom: 1px solid #999; }
+#points { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; overflow: hidden; }
+#liste { overflow-y: auto; flex: 1; margin: 6px -10px 0; border-top: 1px solid #ccc; }
+p { margin: 4px 0; }
+
+main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#cadre { flex: 1; min-height: 0; position: relative; }
+#carte { position: absolute; inset: 0; }
+#barre { flex: none; padding: 6px 10px; border-bottom: 1px solid #999; }
+#tout-voir { position: absolute; z-index: 2; top: 10px; right: 50px; height: 31px; }
+#message { position: absolute; z-index: 3; top: 8px; left: 8px; max-width: calc(100% - 150px); background: #fff; border: 1px solid #000; padding: 6px 10px; }
+
+#tiroir { flex: none; height: 300px; border-top: 1px solid #999; display: flex; flex-direction: column; }
+.tete { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; }
+.tete .fermer { margin-left: auto; }
+.corps { margin: 0; padding: 2px 10px 4px; }
+.reglages input { width: 70px; }
+.reglages input[type=time] { width: auto; }
+.reglages input[placeholder="Nom du lieu"] { width: 170px; margin-right: 4px; }
+.defile { flex: 1; overflow-y: auto; }
+.zone-profil { flex: 1; min-height: 0; position: relative; overflow: hidden; cursor: crosshair; touch-action: pan-y; }
+.zone-profil canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.trait-profil { position: absolute; width: 1px; background: #000; pointer-events: none; }
+.curseur { width: 14px; height: 14px; border-radius: 50%; background: #000; border: 3px solid #fff; outline: 1px solid #000; pointer-events: none; }
+button.actif { font-weight: bold; }
+
+button, select, input { font: inherit; }
+label { margin-right: 10px; }
+.case { display: flex; align-items: center; gap: 6px; margin: 0; padding: 1px 0; }
+#types { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+.case img { width: 20px; height: 20px; }
+.case .droite { margin-left: auto; white-space: nowrap; color: #444; }
+.trait { width: 22px; height: 4px; }
+.liens { font-weight: normal; margin-left: 8px; }
+.liens button { border: 0; background: none; padding: 0; margin-right: 8px; color: #00e; text-decoration: underline; cursor: pointer; }
+.brouillon { border: 1px solid #a00; padding: 6px; margin-bottom: 8px; }
+.brouillon.ok { border-color: #999; }
+.choix-type { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
+.choix-type button { display: flex; align-items: center; gap: 5px; padding: 4px; text-align: left; font-size: 13px; }
+.choix-type img { width: 20px; height: 20px; }
+.fiche fieldset { margin: 0 0 6px; padding: 2px 8px; border: 1px solid #999; }
+.fiche fieldset label { margin: 0; }
+.fiche fieldset input { display: inline; width: auto; }
+#recherche { width: 100%; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+caption { text-align: left; font-weight: bold; padding: 6px 10px 2px; }
+td, th { padding: 4px; border-bottom: 1px solid #ddd; vertical-align: top; }
+#liste td:first-child { padding-left: 10px; white-space: pre; text-align: right; width: 78px; }
+#liste td:nth-child(2) { width: 26px; }
+td img { width: 18px; height: 18px; display: block; }
+td button { border: 0; background: none; padding: 0; text-align: left; color: inherit; cursor: pointer; }
+tr.point { cursor: pointer; }
+tr.point:hover { background: #eee; }
+.horaires { max-width: 640px; }
+.horaires th { position: sticky; top: 0; background: #fff; }
+.horaires td, .horaires th { text-align: right; white-space: nowrap; }
+.horaires td:first-child, .horaires th:first-child { text-align: left; white-space: normal; padding-left: 10px; }
+.horaires td button { color: #00e; text-decoration: underline; }
+.gras { font-weight: bold; }
+.note { color: #444; font-size: 12px; }
+.alerte { color: #a00; font-size: 12px; }
+
+dialog { max-width: 480px; padding: 16px 20px; border: 1px solid #000; }
+dialog h2 { font-size: 17px; }
+dialog p, dialog li { margin: 8px 0; }
+dialog ol { padding-left: 20px; }
+dialog button { padding: 6px 12px; }
+.mobile { display: none; }
+.info { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid #777; border-radius: 50%; background: none; color: #444; font: italic 12px/1 serif; }
+
+#onglets { display: none; }
+
+.maplibregl-popup-content { overflow-y: auto; border-radius: 0; border: 1px solid #000; box-shadow: none; padding: 10px 26px 10px 10px; font: 14px/1.4 Arial, Helvetica, sans-serif; }
+.maplibregl-popup-close-button { font-size: 20px; width: 26px; height: 26px; }
+.fiche b { display: block; }
+.fiche .texte { white-space: pre-line; max-height: 120px; overflow-y: auto; }
+.fiche label { display: block; margin: 0 0 6px; }
+.fiche input, .fiche select, .fiche textarea { display: block; width: 100%; font: inherit; }
+.carte-ajout .maplibregl-canvas { cursor: crosshair; }
+
+/* téléphone : carte en haut, panneau dessous, onglets tout en bas */
+@media (max-width: 760px) {
+  body { flex-direction: column; height: 100dvh; }
+  main { order: 1; }
+  #panneau { order: 2; width: auto; height: 52%; border-right: 0; border-top: 1px solid #999; display: none; }
+  #onglets { order: 3; display: flex; border-top: 1px solid #999; }
+  #onglets button { flex: 1; padding: 12px 2px; border: 0; border-right: 1px solid #999; border-radius: 0; background: #fff; color: #000; }
+  #onglets button:last-child { border-right: 0; }
+  #onglets button.actif { font-weight: bold; text-decoration: underline; }
+  h1, .ordi { display: none; }
+  .mobile { display: inline; }
+  #tiroir { height: 52%; }
+  #panneau section { display: none; border: 0; }
+  [data-vue=filtres] #panneau, [data-vue=points] #panneau { display: flex; }
+  [data-vue=filtres] #panneau #filtres { display: block; flex: 1; max-height: none; }
+  [data-vue=points] #panneau #points { display: flex; }
+  .case { padding: 6px 0; }
+  #liste td { padding-top: 9px; padding-bottom: 9px; }
+  #filtres p button, #filtres select { min-height: 36px; }
+  /* en dessous de 16px, iOS zoome la page quand on tape */
+  input, select, textarea { font-size: 16px !important; }
+  input[type=checkbox], input[type=radio] { width: 18px; height: 18px; }
+}
