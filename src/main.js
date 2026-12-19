@@ -1,8 +1,8 @@
 import { contact, titre, jours as config, types } from './config.js'
 import { denivele, passages, pointA, portion, preparer } from './geo.js'
-import { fusionner, fusionnerVillages, lireFichier, lireJour, lireReference, numeroSuivant, personnes, refCourte, reference, refusReference, typeDe, vide } from './donnees.js'
+import { fusionner, fusionnerVillages, lireFichier, lireJour, lireReference, listeNumeros, numerosPassages, numeroSuivant, personnes, refCourte, reference, refusReference, typeDe, vide } from './donnees.js'
 import { adresse, altitudes, villages } from './ign.js'
-import { ajouterCalques, ajouterCommandes, changerFond, creerCarte, dessinerPicto, majPoints, majTraces, maplibregl } from './carte.js'
+import { CALQUES_POINTS, ajouterCalques, ajouterCommandes, changerFond, creerCarte, dessinerPicto, majPoints, majTraces, maplibregl } from './carte.js'
 import { dessinerProfil } from './profil.js'
 import { empreinte } from './empreinte.js'
 
@@ -23,7 +23,9 @@ function el(nom, attributs = {}, ...enfants) {
 
 let minuteurMessage
 function message(texte, duree = 6000) {
-  $('message').textContent = texte
+  $('message').replaceChildren(texte)
+  // un message qui reste affiché doit pouvoir se fermer
+  if (!duree && !texte.endsWith('...')) $('message').append(el('button', { className: 'fermer-message', ariaLabel: 'Fermer le message', onclick: () => message('') }, '×'))
   $('message').hidden = !texte
   clearTimeout(minuteurMessage)
   if (texte && duree) minuteurMessage = setTimeout(() => message(''), duree)
@@ -34,6 +36,7 @@ const jours = config.map((c, i) => ({ ...c, id: i + 1, visible: true, publie: nu
 const typesVisibles = new Set(types.map((t) => t.id))
 let carte
 let popup
+let choisi = null // clé du point dont la fiche est ouverte
 let mode = '' // '', 'ajout' ou 'points'
 let typeSuivant = null // fin de zone à placer après un début
 let jourTiroir = jours[0]
@@ -95,6 +98,16 @@ function charger(j, d) {
       autre.km = fins.map((m) => (m - zero) / 1000)
     }
   }
+
+  // un GPM franchi quatre fois donne quatre GPM, chacun avec son numéro
+  points.splice(0, points.length, ...points.flatMap((p) => {
+    if (!typeDe(p.type).parPassage || p.km.length < 2) return [p]
+    const nums = numerosPassages(p, p.km.length)
+    return nums.map((num, rang) => ({
+      ...p, num, nums, rang, kms: p.km, km: [p.km[rang]], passages: [p.passages[rang]],
+      cle: rang ? `${p.cle}-${rang}` : p.cle, nom: reference({ type: p.type, num }),
+    }))
+  }))
 
   if (d.trace.length && (!depart || zero > 50)) {
     points.push({ type: 'fictif', auto: true, cle: j.id + '-fictif', jour: j, nom: depart ? 'Départ fictif' : 'Départ (début du GPX)', coord: d.trace[0], passages: [0], km: [-zero / 1000], alertes: [] })
@@ -355,18 +368,19 @@ function pointsCherches() {
 
 function afficherListe() {
   const points = pointsCherches()
-  const effectif = points.reduce((s, p) => s + personnes(p), 0)
+  const effectif = points.reduce((s, p) => s + (p.rang ? 0 : personnes(p)), 0)
   $('total').textContent = `(${points.length})` + (effectif ? `, ${effectif} personne${effectif > 1 ? 's' : ''}` : '')
   $('liste').replaceChildren(...jours.flatMap((j) => {
     const duJour = points.filter((p) => p.jour === j)
-    return duJour.length ? el('table', {}, el('caption', {}, j.nom), el('tbody', {}, ...duJour.map(ligne))) : []
+    return duJour.length ? el('table', {}, el('caption', {}, j.nom, el('span', {}, 'km')), el('tbody', {}, ...duJour.map(ligne))) : []
   }))
 }
 
 function ligne(p) {
-  const passage = p.horsParcours ? '' : p.km.map((k) => fourchette(p.jour, k)).filter(Boolean).join(' / ')
-  return el('tr', { className: 'point', onclick: () => ouvrir(p, true) },
-    el('td', {}, p.horsParcours ? '-' : p.km.map((k) => 'km ' + nombre(k)).join('\n')),
+  // le détail de tous les passages est dans la fiche
+  const passage = p.horsParcours || !p.km.length ? '' : [fourchette(p.jour, p.km[0]), p.km.length > 1 ? `${p.km.length} passages` : ''].filter(Boolean).join(', ')
+  return el('tr', { className: p.cle === choisi ? 'point choisi' : 'point', id: 'ligne-' + p.cle, onclick: () => ouvrir(p, true) },
+    el('td', {}, p.horsParcours || !p.km.length ? '-' : nombre(p.km[0])),
     el('td', {}, el('img', { src: pictos[p.type], alt: typeDe(p.type).nom })),
     el('td', {},
       el('button', {}, p.nom),
@@ -437,19 +451,20 @@ function cadrer(anime = true) {
 
 function enTeteTiroir(nom, j, ...boutons) {
   return el('div', { className: 'tete' },
-    el('b', {}, nom), ' ',
-    el('select', {
-      ariaLabel: 'Jour',
-      onchange: (e) => {
-        jourTiroir = jours.find((j) => j.id === Number(e.target.value))
+    el('b', { className: 'ordi' }, nom),
+    el('div', { className: 'segments', role: 'group', ariaLabel: 'Jour' }, ...jours.map((x) => el('button', {
+      className: x === j ? 'actif' : '',
+      ariaPressed: String(x === j),
+      onclick: () => {
+        jourTiroir = x
         if (!jourTiroir.visible) {
           jourTiroir.visible = true
           rafraichir()
         } else afficherTiroir()
       },
-    }, ...jours.map((x) => el('option', { value: x.id, selected: x === j }, x.nom))),
+    }, x.nom))),
     ...boutons,
-    el('button', { className: 'fermer', onclick: () => montrerVue('') }, 'Fermer'))
+    el('button', { className: 'fermer ordi', onclick: () => montrerVue('') }, 'Fermer'))
 }
 
 function afficherTiroir() {
@@ -553,7 +568,8 @@ function resumeHoraires(j) {
 
 function afficherHoraires(t, j) {
   const lignes = lignesHoraires(j)
-  const defilement = t.querySelector('.defile')?.scrollTop ?? 0
+  // sur ordinateur le tableau défile seul, sur téléphone réglages et tableau défilent ensemble
+  const defilement = ['.deux', '.defile'].map((s) => t.querySelector(s)?.scrollTop ?? 0)
   const heure = (cle, nom) => el('label', {}, nom + ' ', el('input', {
     type: 'time',
     value: j.d[cle] ?? '',
@@ -576,7 +592,7 @@ function afficherHoraires(t, j) {
       }
       modifier(j, (d) => { d.moyennes[i] = v })
     },
-  }), ' km/h')
+  }))
 
   t.replaceChildren(
     enTeteTiroir('Villages et horaires', j,
@@ -588,11 +604,11 @@ function afficherHoraires(t, j) {
         nomFichier: nomFichier('horaires', j),
       })) }, 'PDF'),
       el('button', { onclick: () => telechargerCsv(nomFichier('horaires', j, 'csv'), [colonnesHoraires(j), ...lignes.map((r) => cellulesHoraires(j, r))]) }, 'CSV')),
-    el('div', { className: 'corps reglages' },
+    el('div', { className: 'deux' }, el('div', { className: 'reglages' },
       heure('depart', j.contreLaMontre ? 'Premier départ' : 'Départ réel'),
       j.contreLaMontre ? heure('dernierDepart', 'Dernier départ') : '',
-      vitesse(0, 'Lente'),
-      vitesse(1, 'Rapide'),
+      vitesse(0, 'Lente, km/h'),
+      vitesse(1, 'Rapide, km/h'),
       el('label', {}, 'Tours ', el('input', {
         type: 'number', min: 1, max: 50, step: 1, value: j.d.tours,
         onchange: (e) => {
@@ -607,8 +623,8 @@ function afficherHoraires(t, j) {
         el('tbody', {}, ...lignes.map((r) => el('tr', { className: r.gras ? 'gras' : '' },
           ...cellulesHoraires(j, r).map((c) => el('td', {}, c)),
           el('td', {}, r.gras ? null : el('button', { onclick: () => retirerVillage(j, r) }, 'Retirer')))))),
-      formulaireVillage(j)))
-  t.querySelector('.defile').scrollTop = defilement
+      formulaireVillage(j))))
+  ;['.deux', '.defile'].forEach((s, i) => { t.querySelector(s).scrollTop = defilement[i] })
 }
 
 function retirerVillage(j, r) {
@@ -620,16 +636,16 @@ function retirerVillage(j, r) {
 }
 
 function formulaireVillage(j) {
-  const nom = el('input', { placeholder: 'Nom du lieu', ariaLabel: 'Nom du lieu', required: true })
+  const nom = el('input', { placeholder: 'Ajouter un lieu', ariaLabel: 'Nom du lieu', required: true })
   const km = el('input', { type: 'number', step: 0.1, placeholder: 'Km', ariaLabel: 'Kilomètre', required: true, min: nombre(-j.zero / 1000, 1).replace(',', '.'), max: nombre(j.longueur, 1).replace(',', '.') })
   return el('form', {
-    className: 'corps reglages',
+    className: 'ajout-lieu',
     onsubmit: (e) => {
       e.preventDefault()
       const coord = pointA(j.parcours, Number(km.value) * 1000 + j.zero).map((v) => Number(v.toFixed(6)))
       modifier(j, (d) => d.villages.push({ nom: nom.value.trim(), coord, manuel: true }))
     },
-  }, 'Ajouter un lieu : ', nom, km, el('button', { type: 'submit' }, 'Ajouter'))
+  }, nom, km, el('button', { type: 'submit' }, 'Ajouter'))
 }
 
 // --- Fiche d'un point
@@ -644,12 +660,21 @@ function ouvrir(p, centrer = false) {
     if (['points', 'filtres'].includes(document.body.dataset.vue)) montrerVue('')
     carte.jumpTo({ center: p.coord, zoom: Math.max(carte.getZoom(), 16) })
   }
-  afficherPopup(p.coord, mode === 'points' && !p.auto ? formulaire(p) : fiche(p))
+  afficherPopup(p.coord, mode === 'points' && !p.auto ? formulaire(p) : fiche(p), p.cle)
+  document.getElementById('ligne-' + p.cle)?.scrollIntoView({ block: 'nearest' })
 }
 
-function afficherPopup(coord, contenu) {
+// Surligne dans la liste le point dont la fiche est ouverte.
+function marquer(cle) {
+  choisi = cle
+  for (const l of document.querySelectorAll('tr.point')) l.classList.toggle('choisi', l.id === 'ligne-' + cle)
+}
+
+function afficherPopup(coord, contenu, cle = null) {
   popup?.remove()
+  marquer(cle)
   popup = new maplibregl.Popup({ offset: 14, maxWidth: '290px', focusAfterOpen: false }).setLngLat(coord).setDOMContent(contenu).addTo(carte)
+  popup.on('close', () => marquer(null))
   // décale la carte si la fiche dépasse, par exemple quand le tableau est ouvert
   const cadre = $('carte').getBoundingClientRect()
   const boite = popup.getElement()
@@ -665,19 +690,27 @@ function afficherPopup(coord, contenu) {
   carte.panBy([dx, dy], { animate: false })
 }
 
+// Nom complet, avec tous ses numéros s'il compte à plusieurs passages.
+const nomComplet = (p) => (p.kms ? `${p.nom.split(' #')[0]} ${listeNumeros(p.nums)}` : p.nom)
+
+// [numéro, kilomètre, horaire] de chaque passage
+const detailPassages = (p) => (p.kms ?? p.km).map((k, i) => [p.kms ? listeNumeros([p.nums[i]]) : '', `km ${nombre(k)}`, fourchette(p.jour, k) ?? ''])
+
 function fiche(p) {
   const [lng, lat] = p.coord
   return el('div', { className: 'fiche' },
-    el('b', {}, p.nom),
-    el('div', {}, `${typeDe(p.type).nom}, ${p.jour.nom}`),
+    el('b', { className: 'nom' }, el('img', { src: pictos[p.type], alt: '' }), nomComplet(p)),
+    el('div', { className: 'note' }, `${typeDe(p.type).nom}, ${p.jour.nom}`),
+    p.horsParcours || !p.km.length ? null : el('table', { className: 'passages' }, el('tbody', {}, ...detailPassages(p).map((cellules) =>
+      el('tr', {}, ...cellules.filter((c, i) => i || c).map((c) => el('td', {}, c)))))),
     personnes(p) ? el('div', {}, effectif(p)) : null,
-    ...(p.horsParcours ? [] : p.km.map((k) => el('div', {}, [`km ${nombre(k)}`, fourchette(p.jour, k)].filter(Boolean).join(', ')))),
     p.note ? el('div', {}, p.note) : null,
     alertesDe(p).length ? el('div', { className: 'alerte' }, alertesDe(p).join(', ')) : null,
     p.consigne ? el('p', { className: 'texte' }, p.consigne) : null,
-    el('p', {},
-      el('button', { onclick: (e) => exporterFiches([p], e.target) }, 'Fiche PDF'), ' ',
-      p.auto ? null : el('button', { onclick: () => expliquer(() => afficherPopup(p.coord, formulaire(p))) }, 'Modifier'), ' ',
+    el('p', { className: 'ligne' },
+      el('button', { onclick: (e) => exporterFiches([p], e.target) }, 'Fiche PDF'),
+      p.auto ? null : el('button', { onclick: () => expliquer(() => afficherPopup(p.coord, formulaire(p), p.cle)) }, 'Modifier')),
+    el('p', { className: 'suite' },
       el('a', { href: `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`, target: '_blank', rel: 'noopener' }, 'Itinéraire'), ' ',
       refCourte(p) ? el('a', { href: lienPoint(p), onclick: copierLien }, 'Copier le lien') : null))
 }
@@ -706,7 +739,7 @@ const rang = (i) => (i ? `${i + 1}e` : '1er')
 function formulaire(p) {
   const j = p.jour
   const type = el('select', {}, ...optionsTypes(p.type))
-  const num = el('input', { type: 'number', min: 1, step: 1, value: p.num ?? '' })
+  const num = el('input', { type: 'number', min: 1, step: 1, value: p.nums?.[0] ?? p.num ?? '' })
   const blocNum = el('label', {}, 'Numéro', num)
   const nb = el('input', { type: 'number', min: 0, step: 1, value: personnes(p) })
   const refus = el('div', { className: 'alerte' })
@@ -715,20 +748,36 @@ function formulaire(p) {
   // le parcours passe plusieurs fois ici : sur quels passages le point compte-t-il ?
   const tousPassages = p.horsParcours ? [] : p.tousPassages
   const cases = tousPassages.map((_, i) => el('input', { type: 'checkbox', checked: p.choix?.includes(i) ?? true }))
+  const numeros = cases.map((_, i) => el('input', { type: 'number', min: 1, step: 1, ariaLabel: `Numéro du ${rang(i)} passage` }))
   const blocPassages = el('fieldset', {}, el('legend', {}, 'Compte au passage'),
-    ...cases.map((c, i) => el('label', {}, c, ` ${rang(i)}, km ${nombre((tousPassages[i] - j.zero) / 1000)}`)))
+    ...cases.map((c, i) => el('div', { className: 'passage' }, el('label', {}, c, ` ${rang(i)}, km ${nombre((tousPassages[i] - j.zero) / 1000)}`), numeros[i])))
+
+  // GPM et sprint : un numéro par passage coché, à la suite à partir du premier
+  const parPassage = () => !blocPassages.hidden && typeDe(type.value).parPassage
+  const numeroter = (nums) => {
+    let n = 0
+    cases.forEach((c, i) => {
+      numeros[i].hidden = !c.checked || !parPassage()
+      if (c.checked) numeros[i].value = nums[n++] ?? ''
+    })
+  }
+  const alaSuite = () => numeroter(numerosPassages({ num: Number(num.value) || 1 }, cases.filter((c) => c.checked).length))
+  for (const c of cases) c.onchange = alaSuite
 
   const adapter = () => {
-    blocNum.hidden = !typeDe(type.value).code
     blocPassages.hidden = tousPassages.length < 2 || !AU_CHOIX.includes(type.value)
+    blocNum.hidden = !typeDe(type.value).code || parPassage()
+    blocPassages.firstChild.textContent = parPassage() ? 'Passages et numéros' : 'Compte au passage'
+    alaSuite()
   }
   type.onchange = () => {
-    num.value = type.value === p.type && !p.nouveau ? p.num ?? '' : numeroSuivant(jours, j, type.value) ?? ''
+    num.value = type.value === p.type && !p.nouveau ? p.nums?.[0] ?? p.num ?? '' : numeroSuivant(jours, j, type.value) ?? ''
     if (p.personnes === undefined) nb.value = personnes({ type: type.value })
     refus.textContent = ''
     adapter()
   }
   adapter()
+  if (p.kms) numeroter(p.nums)
 
   const valider = (e) => {
     e.preventDefault()
@@ -742,10 +791,19 @@ function formulaire(p) {
         return
       }
       if (choix.length < cases.length) point.choix = choix
+      if (parPassage()) {
+        const nums = choix.map((i) => Number(numeros[i].value))
+        if (new Set(nums).size < nums.length) {
+          refus.textContent = 'Chaque passage doit avoir un numéro différent.'
+          return
+        }
+        point.num = nums[0]
+        if (nums.length > 1) point.nums = nums
+      }
     }
     if (point.type === 'autre') point.nom = p.nom
     else {
-      const raison = refusReference(jours, j, point, p.index)
+      const raison = (point.nums ?? [point.num]).map((n) => refusReference(jours, j, { ...point, num: n }, p.index)).find(Boolean)
       if (raison) {
         refus.textContent = raison
         return
@@ -763,18 +821,18 @@ function formulaire(p) {
   const supprimer = () => {
     popup.remove()
     modifier(j, (d) => d.points.splice(p.index, 1))
-    message(`${p.nom} supprimé. « Annuler le dernier changement » permet de le remettre.`)
+    message(`${nomComplet(p)} supprimé. « Annuler le dernier changement » permet de le remettre.`)
   }
   return el('form', { className: 'fiche', onsubmit: valider },
-    el('b', {}, p.nouveau ? `Nouveau point, ${j.nom}` : p.nom),
+    el('b', {}, p.nouveau ? `Nouveau point, ${j.nom}` : nomComplet(p)),
     el('label', {}, 'Type', type),
     blocNum,
     blocPassages,
     el('label', {}, 'Personnes attendues', nb),
     el('label', {}, 'Consigne', consigne),
     refus,
-    el('button', { type: 'submit' }, p.nouveau ? 'Ajouter' : 'Enregistrer'), ' ',
-    p.nouveau ? el('button', { type: 'button', onclick: () => popup.remove() }, 'Annuler') : el('button', { type: 'button', onclick: supprimer }, 'Supprimer'))
+    el('p', { className: 'ligne' }, el('button', { type: 'submit', className: 'principal' }, p.nouveau ? 'Ajouter' : 'Enregistrer'),
+    p.nouveau ? el('button', { type: 'button', onclick: () => popup.remove() }, 'Annuler') : el('button', { type: 'button', className: 'danger', onclick: supprimer }, 'Supprimer')))
 }
 
 // Première question à l'ajout : quel type de point ?
@@ -807,11 +865,11 @@ function afficherBarre() {
   b.hidden = !mode
   if (!mode) return
   const terminer = el('button', { onclick: () => changerMode('') }, 'Terminer')
-  if (mode === 'points') return b.replaceChildren('Faites glisser un point pour le déplacer, cliquez dessus pour le modifier. ', terminer)
+  if (mode === 'points') return b.replaceChildren(el('span', {}, 'Faites glisser un point pour le déplacer, cliquez dessus pour le corriger.'), terminer)
 
   const j = jourAjout()
   if (!j) {
-    return b.replaceChildren('Ajouter des points à : ', ...jours.flatMap((j) => [el('button', {
+    return b.replaceChildren(el('span', {}, 'Ajouter des points à quel jour ?'), ...jours.flatMap((j) => [el('button', {
       onclick: () => {
         for (const x of jours) x.visible = x === j
         jourTiroir = j
@@ -821,8 +879,8 @@ function afficherBarre() {
     }, j.nom), ' ']), terminer)
   }
   b.replaceChildren(
-    `Cliquez sur la carte pour placer un point (${j.nom}). `,
-    ...(typeSuivant ? [`À placer : ${typeDe(typeSuivant).nom}. `, el('button', { onclick: () => { typeSuivant = null; afficherBarre() } }, 'Autre type'), ' '] : []),
+    el('span', {}, typeSuivant ? `${j.nom} : cliquez pour placer « ${typeDe(typeSuivant).nom} ».` : `${j.nom} : cliquez sur la carte pour ajouter un point.`),
+    ...(typeSuivant ? [el('button', { onclick: () => { typeSuivant = null; afficherBarre() } }, 'Autre type'), ' '] : []),
     ...(j.historique.length ? [el('button', { onclick: () => annuler(j) }, 'Annuler le dernier'), ' '] : []),
     terminer)
 }
@@ -843,7 +901,7 @@ function placer(lieu) {
 function pointSous(e) {
   const r = e.originalEvent.type.startsWith('touch') ? 12 : 3
   const { x, y } = e.point
-  const [f] = carte.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ['points'] })
+  const [f] = carte.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: CALQUES_POINTS })
   return f && pointsVisibles().find((p) => p.cle === f.properties.cle)
 }
 
@@ -981,11 +1039,11 @@ function exporterFiches(points, bouton) {
       points: p.jour.points,
       zones: p.jour.zones,
       coord: p.coord,
-      nom: p.nom,
+      nom: nomComplet(p),
       type: typeDe(p.type),
       sousTitre: `${typeDe(p.type).nom} - ${titre} - ${nomJour(p.jour)}`,
       infos: [
-        [p.horsParcours ? 'Position' : 'Passage', p.horsParcours ? p.note ?? alertesDe(p).join(', ') : p.km.map((k) => [`km ${nombre(k)}`, fourchette(p.jour, k)].filter(Boolean).join(', ')).join('\n')],
+        [p.horsParcours ? 'Position' : 'Passage', p.horsParcours ? p.note ?? alertesDe(p).join(', ') : detailPassages(p).map((c) => c.filter(Boolean).join(', ')).join('\n')],
         ['Effectif', personnes(p) ? effectif(p) : ''],
         ['Lieu', lieux[i] || villageProche(p)],
         ['GPS', `${p.coord[1].toFixed(6)}, ${p.coord[0].toFixed(6)}`],
@@ -1016,7 +1074,7 @@ function exporterListe() {
         p.jour.nom, typeDe(p.type).nom, p.nom,
         p.horsParcours ? '' : p.km.map((k) => nombre(k)).join(' / '),
         p.horsParcours ? '' : p.km.map((k) => fourchette(p.jour, k)).filter(Boolean).join(' / '),
-        String(personnes(p) || ''), p.consigne ?? '', [p.note, ...alertesDe(p)].filter(Boolean).join(', '), lat, lng, refCourte(p) ? lienPoint(p) : '',
+        p.rang ? '' : String(personnes(p) || ''), p.consigne ?? '', [p.note, ...alertesDe(p)].filter(Boolean).join(', '), lat, lng, refCourte(p) ? lienPoint(p) : '',
       ]
     }),
   ])
@@ -1065,8 +1123,8 @@ function montrerVue(vue) {
 }
 
 function brancher() {
-  for (const b of document.querySelectorAll('#onglets button')) b.onclick = () => montrerVue(b.dataset.vue)
-  for (const b of document.querySelectorAll('#panneau button[data-vue]')) {
+  // appuyer de nouveau sur la vue ouverte la referme
+  for (const b of document.querySelectorAll('button[data-vue]')) {
     b.onclick = () => montrerVue(document.body.dataset.vue === b.dataset.vue ? '' : b.dataset.vue)
   }
   $('types-tous').onclick = () => {
@@ -1118,7 +1176,9 @@ function brancher() {
   carte.on('touchstart', glisser)
   carte.on('moveend', majAdresse)
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && mode) changerMode('')
+    if (e.key !== 'Escape') return
+    if (popup?.isOpen()) popup.remove()
+    else if (mode) changerMode('')
   })
   let attente
   window.addEventListener('resize', () => {

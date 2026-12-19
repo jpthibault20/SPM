@@ -2,6 +2,7 @@ import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { types } from './config.js'
+import { listeNumeros } from './donnees.js'
 
 maplibregl.setWorkerUrl(workerUrl)
 
@@ -33,6 +34,9 @@ maplibregl.addProtocol('dalle', async ({ url }, { signal }) => {
     }
   }
 })
+
+const ZOOM_PICTOS = 12.5 // en dessous, les postes sont de simples points
+export const CALQUES_POINTS = ['course', 'postes', 'postes-loin']
 
 const dallesEnEchec = new WeakMap()
 
@@ -199,23 +203,43 @@ export function ajouterCalques(carte, jours) {
   }
 
   carte.addSource('points', { type: 'geojson', data: vide })
+  // vue d'ensemble : un point de couleur par poste, les lettres seraient illisibles
+  const deLoin = ['in', ['get', 'type'], ['literal', types.filter((t) => t.loin).map((t) => t.id)]]
   carte.addLayer({
-    id: 'points',
+    id: 'postes-loin',
+    type: 'circle',
+    source: 'points',
+    maxzoom: ZOOM_PICTOS,
+    filter: ['!', deLoin],
+    layout: { 'circle-sort-key': ['get', 'ordre'] },
+    paint: {
+      'circle-color': ['get', 'couleur'],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 2.5, 12.5, 5.5],
+      'circle-stroke-color': '#1a1a1a',
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 9, 0.6, 12.5, 1],
+    },
+  })
+  const pictos = { 'icon-image': ['concat', 'type-', ['get', 'type']], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'ordre'] }
+  carte.addLayer({
+    id: 'postes',
     type: 'symbol',
     source: 'points',
-    layout: {
-      'icon-image': ['concat', 'type-', ['get', 'type']],
-      'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.65, 13, 1],
-      'icon-allow-overlap': true,
-      'icon-ignore-placement': true,
-      'symbol-sort-key': ['get', 'ordre'],
-    },
+    minzoom: ZOOM_PICTOS,
+    filter: ['!', deLoin],
+    layout: { ...pictos, 'icon-size': ['interpolate', ['linear'], ['zoom'], 12.5, 0.75, 14, 1] },
+  })
+  carte.addLayer({
+    id: 'course',
+    type: 'symbol',
+    source: 'points',
+    filter: deLoin,
+    layout: { ...pictos, 'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.75, 14, 1] },
   })
   carte.addLayer({
     id: 'points-noms',
     type: 'symbol',
     source: 'points',
-    minzoom: 12.5,
+    minzoom: ZOOM_PICTOS,
     layout: {
       'text-field': ['get', 'etiquette'],
       'text-font': ['Source Sans Pro Bold'],
@@ -243,12 +267,21 @@ export function majTraces(carte, jours) {
   }
 }
 
+// un GPM sur une boucle a plusieurs numéros mais un seul repère
+const numeros = (p) => (p.kms ? listeNumeros(p.nums) : p.num ? listeNumeros([p.num]) : p.nom)
+
+// vigilance est rouge sur fond blanc : de loin, c'est le rouge qui compte
+const couleurPoint = (id) => {
+  const t = types.find((t) => t.id === id)
+  return t.fond === '#ffffff' ? t.texte : t.fond
+}
+
 export const pointsGeojson = (points) => ({
   type: 'FeatureCollection',
-  features: points.map((p) => ({
+  features: points.filter((p) => !p.rang).map((p) => ({
     type: 'Feature',
-    // les points de course (début de la liste des types) passent au-dessus
-    properties: { cle: p.cle, etiquette: (p.num ? '#' + String(p.num).padStart(3, '0') : p.nom) + (p.personnes > 1 ? ' x' + p.personnes : ''), type: p.type, ordre: -types.findIndex((t) => t.id === p.type) },
+    // les points de course (début de la liste des types) passent au-dessus, sauf le départ fictif
+    properties: { cle: p.cle, etiquette: numeros(p) + (p.personnes > 1 ? ' x' + p.personnes : ''), type: p.type, couleur: couleurPoint(p.type), ordre: p.type === 'fictif' ? -types.length : -types.findIndex((t) => t.id === p.type) },
     geometry: { type: 'Point', coordinates: p.coord },
   })),
 })

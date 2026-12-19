@@ -1,5 +1,6 @@
 // Dessin du profil altimétrique, pour l'écran et pour le PDF.
 
+const ecrire = (v) => String(Number(v.toFixed(3))).replace('.', ',')
 const MARGE = { gauche: 46, droite: 14, bas: 22 }
 
 function graduations(min, max, nombre) {
@@ -78,7 +79,7 @@ export function dessinerProfil(x, { l, h, points, reperes, zones, couleur }) {
   x.textAlign = 'center'
   x.textBaseline = 'top'
   const ticks = graduations(k0, k1, Math.max(2, Math.floor(l / 80)))
-  ticks.forEach((k, i) => x.fillText(i === ticks.length - 1 ? `${k} km` : String(k), Math.min(X(k), l - 20), base + 5))
+  ticks.forEach((k, i) => x.fillText(i === ticks.length - 1 ? `${ecrire(k)} km` : ecrire(k), Math.min(X(k), l - 20), base + 5))
 
   // noms écrits à la verticale ; ceux qui se toucheraient sont laissés de côté
   const places = []

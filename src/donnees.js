@@ -47,7 +47,21 @@ export function lireReference(texte) {
   return type ? { type: type.id, num: Number(num) } : null
 }
 
-const tousLesPoints = (jours) => jours.flatMap((j) => j.d.points.map((p) => ({ ...p, jourId: j.id })))
+const diese = (n) => '#' + String(n).padStart(3, '0')
+
+// « #002 à #005 », ou « #002, #004 » si les numéros ne se suivent pas
+export const listeNumeros = (nums) =>
+  nums.length > 2 && nums.every((n, i) => n === nums[0] + i) ? `${diese(nums[0])} à ${diese(nums.at(-1))}` : nums.map(diese).join(', ')
+
+// Un numéro par passage : ceux du fichier, puis les suivants s'il en manque.
+export function numerosPassages({ num, nums = [num] }, combien) {
+  const liste = nums.slice(0, combien)
+  while (liste.length < combien) liste.push(Math.max(...liste) + 1)
+  return liste
+}
+
+// points calculés par charger() : un GPM sur une boucle y figure une fois par numéro
+const tousLesPoints = (jours) => jours.flatMap((j) => j.points.filter((p) => !p.auto).map((p) => ({ ...p, jourId: j.id })))
 
 // Un numéro ne sert qu'une fois sur l'ensemble des jours.
 export function numeroSuivant(jours, jour, typeId) {
@@ -72,8 +86,8 @@ export function refusReference(jours, jour, { type, num }, index = -1) {
   }
   if (!Number.isInteger(num) || num < 1) return 'Le numéro doit être un entier positif.'
   for (const j of jours) {
-    const deja = j.d.points.findIndex((p, i) => p.type === type && p.num === num && !(j === jour && i === index))
-    if (deja >= 0) return `${reference({ type, num })} existe déjà (${j.nom}).`
+    const deja = j.points.some((p) => !p.auto && p.type === type && p.num === num && !(j === jour && p.index === index))
+    if (deja) return `${reference({ type, num })} existe déjà (${j.nom}).`
     // une zone commence et finit le même jour
     if (t.zone && j !== jour && j.d.points.some((p) => p.num === num && typeDe(p.type).zone?.nom === t.zone.nom)) {
       return `La zone #${num} est déjà utilisée (${j.nom}).`
@@ -205,7 +219,7 @@ export function fusionner(d, points, autres, position) {
   }
   const rang = new Map(aNumeroter.map((p) => [p, position(p.coord)]))
   for (const p of aNumeroter.sort((a, b) => rang.get(a) - rang.get(b))) {
-    const pris = [d, ...autres].flatMap((x) => x.points).filter((q) => q.type === p.type).map((q) => q.num)
+    const pris = [d, ...autres].flatMap((x) => x.points).filter((q) => q.type === p.type).flatMap((q) => q.nums ?? [q.num])
     d.points.push({ ...p, num: Math.max(0, ...pris) + 1 })
     bilan.ajoutes++
     bilan.numerotes++

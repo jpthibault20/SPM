@@ -4,8 +4,9 @@ Carte des trois parcours et des postes (signaleurs, motos, barrières, ravitaill
 
 ## Préparer un jour
 
-1. « Importer un GPX » : le tracé du jour. Le début du GPX est le départ fictif. Les altitudes et les villages traversés sont cherchés tout seuls (il faut Internet).
+1. « Modifier », puis « Importer un fichier » : le tracé du jour. Le début du GPX est le départ fictif. Les altitudes et les villages traversés sont cherchés tout seuls (il faut Internet).
 2. « Ajouter des points » : choisir le type, cliquer sur la carte. Le numéro est donné automatiquement.
+   Un GPM ou un sprint sur une boucle prend un numéro par passage (`GPM2`, `GPM3`...) avec un seul repère sur la carte. On choisit les passages et les numéros dans sa fiche.
 3. Placer `START` (départ réel, kilomètre 0) et `FINISH`.
 4. « Villages et horaires » : heure de départ (premier et dernier départ pour un contre-la-montre), vitesses, nombre de tours si le GPX ne contient qu'un tour, lieux à retirer ou à ajouter.
 
