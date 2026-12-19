@@ -198,11 +198,19 @@ dialog button { padding: 7px 14px; }
   td button, .liens button, .fermer-message { min-height: 0; }
   .info { min-height: 0; }
   .horaires td { padding-top: 9px; padding-bottom: 9px; }
+  .tete { gap: 6px; padding: 8px 12px; }
+  .tete button { padding: 5px 7px; }
   .deux { display: block; overflow-y: auto; }
   .defile { overflow: visible; }
-  .reglages { width: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(95px, 1fr)); gap: 8px; border-right: 0; border-bottom: 1px solid var(--ligne); }
-  .reglages label { display: block; margin: 0; font-size: 13px; color: var(--gris); }
-  .reglages input { display: block; width: 100%; margin-top: 2px; color: var(--encre); }
+  .reglages { width: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; border-right: 0; border-bottom: 1px solid var(--ligne); }
+  /* contre-la-montre, cinq champs : deux heures, puis trois nombres */
+  .reglages:has(label:nth-child(5)) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .reglages:has(label:nth-child(5)) label { grid-column: span 2; }
+  .reglages:has(label:nth-child(5)) label:nth-child(-n+2) { grid-column: span 3; }
+  .reglages label { display: block; min-width: 0; margin: 0; font-size: 13px; color: var(--gris); }
+  /* Safari sur iPhone impose sinon sa propre largeur aux champs d'heure, qui débordent sur le voisin */
+  .reglages input { display: block; width: 100%; min-width: 0; max-width: 100%; height: 38px; margin: 2px 0 0; color: var(--encre); -webkit-appearance: none; appearance: none; }
+  .reglages input::-webkit-date-and-time-value { text-align: left; }
   /* en dessous de 16px, iOS zoome la page quand on tape */
   input, select, textarea { font-size: 16px !important; }
   input[type=checkbox] { width: 18px; height: 18px; }
