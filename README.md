@@ -21,6 +21,8 @@ Les villages sont ceux du tableau « Villages et horaires », et eux seuls : y a
 1. au village traversé de sa commune, le plus proche s'il y en a plusieurs (une ancienne commune dont l'IGN a gardé les limites compte à part) ;
 2. si la course n'y traverse aucun village, au village traversé le plus proche ; le point est alors « à vérifier ».
 
+Pour choisir un autre village, ou en saisir un qui n'est pas dans la liste (« Autre, à saisir... »), passer par « Modifier » dans la fiche du point.
+
 La commune et la position de chaque point (« Croisement D722 / D122 ») sont trouvées avec les limites et les routes de l'IGN. À moins de 50 m d'une limite, le point est signalé « à vérifier » : choisir le village dans sa fiche règle la question. La position se corrige au même endroit.
 
 ## Enregistrer et publier

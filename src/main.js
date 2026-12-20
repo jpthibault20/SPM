@@ -721,7 +721,11 @@ function afficherPopup(coord, contenu, cle = null) {
   marquer(cle)
   popup = new maplibregl.Popup({ offset: 14, maxWidth: '290px', focusAfterOpen: false }).setLngLat(coord).setDOMContent(contenu).addTo(carte)
   popup.on('close', () => marquer(null))
-  // décale la carte si la fiche dépasse, par exemple quand le tableau est ouvert
+  recadrerPopup()
+}
+
+// Décale la carte si la fiche dépasse, par exemple quand le tableau est ouvert.
+function recadrerPopup() {
   const cadre = $('carte').getBoundingClientRect()
   const boite = popup.getElement()
   boite.querySelector('.maplibregl-popup-content').style.maxHeight = cadre.height - 40 + 'px'
@@ -783,6 +787,8 @@ const optionsTypes = (choisi) => types.filter((t) => !t.auto && (t.id !== 'autre
 
 const rang = (i) => (i ? `${i + 1}e` : '1er')
 
+const AUTRE = '+' // choix « Autre » de la liste des villages
+
 // Sert à modifier un point, ou à en créer un si p.nouveau.
 function formulaire(p) {
   const j = p.jour
@@ -791,12 +797,21 @@ function formulaire(p) {
   const blocNum = el('label', {}, 'Numéro', num)
   const nb = el('input', { type: 'number', min: 0, step: 1, value: personnes(p) })
   const refus = el('div', { className: 'alerte' })
-  // proposés : les villages du tableau des horaires, du plus proche au plus loin
+  // proposés : les villages du tableau des horaires, du plus proche au plus loin, puis ceux saisis à la main
   const eloignement = (v) => new maplibregl.LngLat(...v.coord).distanceTo(new maplibregl.LngLat(...p.coord))
   const proches = [...(j.d.villages ?? [])].sort((a, b) => eloignement(a) - eloignement(b)).map((v) => v.nom)
   const trouve = p.situe && rattachement(j.d, j.parcours).village(p.situe.commune, p.coord)
   const village = el('select', {}, el('option', { value: '' }, trouve ? `Automatique (${trouve})` : 'Automatique'),
-    ...[...new Set([...proches, p.commune].filter(Boolean))].map((nom) => el('option', { value: nom, selected: nom === p.commune }, nom)))
+    ...[...new Set([...proches, ...jours.flatMap((x) => x.d.points.map((q) => q.commune)), p.commune].filter(Boolean))]
+      .map((nom) => el('option', { value: nom, selected: nom === p.commune }, nom)),
+    el('option', { value: AUTRE }, 'Autre, à saisir...'))
+  const autreVillage = el('input', { maxLength: 60 })
+  const blocAutre = el('label', { hidden: true }, 'Nom du village', autreVillage)
+  village.onchange = () => {
+    blocAutre.hidden = village.value !== AUTRE
+    recadrerPopup()
+    if (!blocAutre.hidden) autreVillage.focus()
+  }
   const position = el('input', { value: p.position ?? '', placeholder: p.situe?.position || 'Croisement, rue...' })
   const consigne = el('textarea', { value: p.consigne ?? (p.type === 'autre' ? p.nom : ''), rows: 3 })
 
@@ -838,7 +853,15 @@ function formulaire(p) {
     e.preventDefault()
     const point = { type: type.value, coord: p.coord, consigne: consigne.value.trim() }
     if (p.lieu) point.lieu = p.lieu
-    if (village.value) point.commune = village.value
+    if (village.value === AUTRE) {
+      const saisi = autreVillage.value.trim()
+      if (!saisi) {
+        refus.textContent = 'Indiquez le nom du village.'
+        return
+      }
+      // déjà dans la liste, à une majuscule ou un accent près : on garde le nom connu
+      point.commune = [...village.options].map((o) => o.value).find((nom) => nom && sansAccent(nom) === sansAccent(saisi)) ?? saisi
+    } else if (village.value) point.commune = village.value
     if (position.value.trim()) point.position = position.value.trim()
     if (typeDe(point.type).code) point.num = Number(num.value)
     if (Number(nb.value) !== personnes({ type: point.type })) point.personnes = Number(nb.value)
@@ -889,6 +912,7 @@ function formulaire(p) {
     el('label', {}, 'Personnes attendues', nb),
     el('label', {}, 'Position', position),
     el('label', {}, p.aVerifier ? `Village, ${p.aVerifier}` : 'Village', village),
+    blocAutre,
     el('label', {}, 'Consigne', consigne),
     refus,
     el('p', { className: 'ligne' }, el('button', { type: 'submit', className: 'principal' }, p.nouveau ? 'Ajouter' : 'Enregistrer'),
@@ -1163,6 +1187,19 @@ function lignesVillage(j, nom) {
     const dans = (m) => m >= p.de - 30 && m <= p.a + 30
     return j.lieux.some((l) => l.nom === nom && dans(l.km * 1000 + j.zero)) || siens.some((s) => s.tousPassages.some(dans))
   })
+  if (!ici.length) {
+    // village saisi à la main, absent du tableau : les heures à ses points, un passage par tour
+    let passage = 1
+    let vus = new Set()
+    return siens.filter((p) => !p.rang).flatMap((p) => p.tousPassages.filter((m) => m <= j.fin).map((m) => ({ p, k: km(m) }))).sort((a, b) => a.k - b.k).map(({ p, k }) => {
+      if (vus.has(p)) {
+        passage++
+        vus = new Set()
+      }
+      vus.add(p)
+      return { passage, nom: nomComplet(p), km: nombre(k), heure: heure(k) }
+    })
+  }
   return ici.flatMap((passage, i) => {
     const dedans = (k) => passage.morceaux.some((p) => k >= km(p.de) - 0.03 && k <= km(p.a) + 0.03)
     const lieux = j.lieux.filter((l) => l.nom === nom && dedans(l.km)).map((l) => ({ nom: l.nom, km: l.km }))
@@ -1226,13 +1263,18 @@ async function exporterVillages(e) {
     nom,
     jours: jours.filter((j) => villagesDuJour(j).includes(nom)).map((j) => {
       const points = j.points.filter((p) => p.village === nom && !p.rang)
-      const total = points.reduce((s, p) => s + personnes(p), 0)
+      // seuls les signaleurs et les barrières comptent dans le total, pas les motos
+      const signaleurs = points.filter((p) => p.type === 'signaleur').reduce((s, p) => s + personnes(p), 0)
+      const barrieres = points.filter((p) => p.type === 'barriere').length
       return {
         jour: j,
         nom: nomJour(j),
         depart: resumeHoraires(j),
         passages: lignesVillage(j, nom),
-        total: total ? `${total} personne${total > 1 ? 's' : ''} attendue${total > 1 ? 's' : ''}` : '',
+        total: [
+          signaleurs ? `${signaleurs} signaleur${signaleurs > 1 ? 's' : ''} attendu${signaleurs > 1 ? 's' : ''}` : '',
+          barrieres ? `${barrieres} barrière${barrieres > 1 ? 's' : ''}` : '',
+        ].filter(Boolean).join(', '),
         points: points.map((p) => ({
           cellules: [nomComplet(p), typeDe(p.type).nom, p.endroit || villageProche(p), String(personnes(p) || '')],
           consigne: p.consigne ?? '',
