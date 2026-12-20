@@ -1,3 +1,4 @@
+import { passagesCommune, situer, traversees } from './communes.js'
 import { contact, titre, jours as config, types } from './config.js'
 import { denivele, passages, pointA, portion, preparer } from './geo.js'
 import { fusionner, fusionnerVillages, lireFichier, lireJour, lireReference, listeNumeros, numerosPassages, numeroSuivant, personnes, refCourte, reference, refusReference, typeDe, vide } from './donnees.js'
@@ -65,6 +66,11 @@ function charger(j, d) {
   if (finales.length) arrivee.passages = finales
 
   for (const p of points) {
+    // un point déplacé depuis la recherche est à situer de nouveau
+    p.situe = p.lieu?.en === String(p.coord) ? p.lieu : null
+    p.village = p.commune ?? p.situe?.commune ?? null
+    p.endroit = p.position ?? p.situe?.position ?? ''
+    p.aVerifier = !p.commune && p.situe?.limite.length ? `limite ${[p.situe.commune, ...p.situe.limite].filter(Boolean).join(' / ')}` : ''
     p.tousPassages = p.passages
     const choisis = AU_CHOIX.includes(p.type) && p.choix ? p.passages.filter((_, i) => p.choix.includes(i)) : []
     if (choisis.length) p.passages = choisis
@@ -213,6 +219,34 @@ function modifier(j, action) {
   charger(j, d)
   enregistrer(j)
   expliquer(() => {}, () => annuler(j))
+  situerJour(j).catch(() => {}) // sans réseau, ce sera fait avant l'export
+}
+
+const aSituer = (j) => j.d.points.filter((p) => p.lieu?.en !== String(p.coord))
+
+// Cherche la commune et la position des points qui ne les ont pas encore.
+function situerJour(j) {
+  j.recherche = (j.recherche ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const trace = JSON.stringify(j.d.trace)
+    const coords = [...new Map(aSituer(j).map((p) => [String(p.coord), p.coord])).values()]
+    const sansCommunes = !j.d.communes && j.d.trace.length > 1
+    if (!coords.length && !sansCommunes) return
+    const [lieux, communes] = await Promise.all([coords.length ? situer(coords) : [], sansCommunes ? traversees(j.d.trace) : null])
+    const d = structuredClone(j.d) // relu ici : il a pu changer pendant la recherche
+    for (const p of d.points) {
+      const i = coords.findIndex((c) => String(c) === String(p.coord))
+      if (i >= 0) p.lieu = { en: String(p.coord), ...lieux[i] }
+    }
+    if (communes && JSON.stringify(d.trace) === trace) d.communes = communes
+    charger(j, d)
+    // ce n'est pas une modification de la personne : sur le site, cela ne crée pas de brouillon
+    if (EN_LOCAL || j.brouillon) enregistrer(j)
+    else {
+      j.complete = JSON.stringify(d)
+      rafraichir()
+    }
+  })
+  return j.recherche
 }
 
 // Sur le site, explique une fois par visite comment proposer une modification.
@@ -233,7 +267,7 @@ function expliquer(continuer, renoncer = () => {}) {
 function annuler(j) {
   popup?.remove()
   charger(j, j.historique.pop())
-  if (!EN_LOCAL && JSON.stringify(j.d) === j.publie) {
+  if (!EN_LOCAL && [j.publie, j.complete].includes(JSON.stringify(j.d))) {
     // revenu à la version du site : il n'y a plus rien à proposer
     localStorage.removeItem(cleStockage(j))
     j.brouillon = false
@@ -363,7 +397,7 @@ function pointsCherches() {
     if (exacts.length) return exacts
   }
   const texte = sansAccent(saisie)
-  return pointsVisibles().filter((p) => sansAccent(`${p.nom} ${typeDe(p.type).nom} ${p.consigne ?? ''}`).includes(texte))
+  return pointsVisibles().filter((p) => sansAccent(`${p.nom} ${typeDe(p.type).nom} ${p.consigne ?? ''} ${p.village ?? ''} ${p.endroit} ${p.aVerifier}`).includes(texte))
 }
 
 function afficherListe() {
@@ -386,6 +420,7 @@ function ligne(p) {
       el('button', {}, p.nom),
       p.personnes > 1 ? ` ${p.personnes} personnes` : null,
       p.consigne ? el('div', { className: 'note' }, p.consigne) : null,
+      p.aVerifier && $('recherche').value.trim() ? el('div', { className: 'note' }, p.aVerifier) : null,
       alertesDe(p).length ? el('div', { className: 'alerte' }, alertesDe(p).join(', ')) : null,
       passage || p.note ? el('div', { className: 'note' }, passage || p.note) : null))
 }
@@ -430,6 +465,7 @@ function rafraichir() {
   chercherDoublons()
   afficherFiltres()
   afficherListe()
+  if ($('exporter').open) afficherVillages()
   afficherBrouillons()
   afficherBarre()
   afficherTiroir()
@@ -703,6 +739,8 @@ function fiche(p) {
     el('div', { className: 'note' }, `${typeDe(p.type).nom}, ${p.jour.nom}`),
     p.horsParcours || !p.km.length ? null : el('table', { className: 'passages' }, el('tbody', {}, ...detailPassages(p).map((cellules) =>
       el('tr', {}, ...cellules.filter((c, i) => i || c).map((c) => el('td', {}, c)))))),
+    p.endroit ? el('div', {}, p.endroit) : null,
+    p.village ? el('div', {}, p.village) : null,
     personnes(p) ? el('div', {}, effectif(p)) : null,
     p.note ? el('div', {}, p.note) : null,
     alertesDe(p).length ? el('div', { className: 'alerte' }, alertesDe(p).join(', ')) : null,
@@ -743,6 +781,12 @@ function formulaire(p) {
   const blocNum = el('label', {}, 'Numéro', num)
   const nb = el('input', { type: 'number', min: 0, step: 1, value: personnes(p) })
   const refus = el('div', { className: 'alerte' })
+  // proposées : la commune trouvée et ses voisines d'abord, puis toutes celles du jour
+  const trouvee = p.situe?.commune
+  const communes = [...new Set([trouvee, ...(p.situe?.limite ?? []), p.commune, ...(j.d.communes ?? []).map((c) => c.nom).sort((a, b) => a.localeCompare(b))].filter(Boolean))]
+  const village = el('select', {}, el('option', { value: '' }, trouvee ? `Automatique (${trouvee})` : 'Automatique'),
+    ...communes.map((nom) => el('option', { value: nom, selected: nom === p.commune }, nom)))
+  const position = el('input', { value: p.position ?? '', placeholder: p.situe?.position || 'Croisement, rue...' })
   const consigne = el('textarea', { value: p.consigne ?? (p.type === 'autre' ? p.nom : ''), rows: 3 })
 
   // le parcours passe plusieurs fois ici : sur quels passages le point compte-t-il ?
@@ -782,6 +826,9 @@ function formulaire(p) {
   const valider = (e) => {
     e.preventDefault()
     const point = { type: type.value, coord: p.coord, consigne: consigne.value.trim() }
+    if (p.lieu) point.lieu = p.lieu
+    if (village.value) point.commune = village.value
+    if (position.value.trim()) point.position = position.value.trim()
     if (typeDe(point.type).code) point.num = Number(num.value)
     if (Number(nb.value) !== personnes({ type: point.type })) point.personnes = Number(nb.value)
     if (!blocPassages.hidden) {
@@ -829,6 +876,8 @@ function formulaire(p) {
     blocNum,
     blocPassages,
     el('label', {}, 'Personnes attendues', nb),
+    el('label', {}, 'Position', position),
+    el('label', {}, p.aVerifier ? `Village, à vérifier : ${p.aVerifier}` : 'Village', village),
     el('label', {}, 'Consigne', consigne),
     refus,
     el('p', { className: 'ligne' }, el('button', { type: 'submit', className: 'principal' }, p.nouveau ? 'Ajouter' : 'Enregistrer'),
@@ -923,7 +972,17 @@ function glisser(e) {
     carte.off(mouvement, bouger)
     window.removeEventListener(fin, lacher)
     window.removeEventListener('touchcancel', lacher)
-    if (coord) modifier(p.jour, (d) => { d.points[p.index].coord = coord.map((v) => Number(v.toFixed(6))) })
+    if (!coord) return
+    modifier(p.jour, (d) => {
+      const point = d.points[p.index]
+      const ecart = Math.hypot((coord[0] - p.coord[0]) * 73300, (coord[1] - p.coord[1]) * 110574)
+      point.coord = coord.map((v) => Number(v.toFixed(6)))
+      // plus loin, le village et la position écrits à la main ne valent plus
+      if (ecart > 100) {
+        delete point.commune
+        delete point.position
+      }
+    })
   }
   carte.on(mouvement, bouger)
   window.addEventListener(fin, lacher)
@@ -951,7 +1010,7 @@ async function importer(e) {
     jourTiroir = j
     modifier(j, (d) => {
       if (lu.jour) return Object.assign(d, lu.jour)
-      if (nouveauTrace) Object.assign(d, { trace: lu.trace, altitudes: null })
+      if (nouveauTrace) Object.assign(d, { trace: lu.trace, altitudes: null, communes: null })
       const parcours = preparer(d.trace)
       bilan = fusionner(d, lu.points, jours.filter((x) => x !== j).map((x) => x.d), (c) => passages(parcours, c).passages[0])
     })
@@ -1045,6 +1104,7 @@ function exporterFiches(points, bouton) {
       infos: [
         [p.horsParcours ? 'Position' : 'Passage', p.horsParcours ? p.note ?? alertesDe(p).join(', ') : detailPassages(p).map((c) => c.filter(Boolean).join(', ')).join('\n')],
         ['Effectif', personnes(p) ? effectif(p) : ''],
+        ['Position', [p.endroit, p.village].filter(Boolean).join(', ')],
         ['Lieu', lieux[i] || villageProche(p)],
         ['GPS', `${p.coord[1].toFixed(6)}, ${p.coord[0].toFixed(6)}`],
         ['Consigne', p.consigne],
@@ -1054,6 +1114,123 @@ function exporterFiches(points, bouton) {
       avancement: (n) => message(`Préparation de la fiche ${n} sur ${points.length}...`, 0),
     })
   })
+}
+
+// --- Fiches par village
+
+const communesDuJour = (j) => [...new Set([
+  ...(j.d.communes ?? []).map((c) => c.nom).filter((nom) => passagesCommune(j, nom).length),
+  ...j.points.map((p) => p.village).filter(Boolean),
+])]
+
+// Cherche ce qui manque, puis remplit la liste des villages. Renvoie false si l'IGN ne répond pas.
+async function preparerVillages() {
+  const incomplets = jours.filter((j) => aSituer(j).length || (!j.d.communes && j.d.trace.length > 1))
+  if (incomplets.length) message('Recherche des communes...', 0)
+  const rates = (await Promise.allSettled(incomplets.map(situerJour))).filter((r) => r.status === 'rejected')
+  if (incomplets.length) message(rates.length ? `Les communes n'ont pas pu être cherchées (${rates[0].reason.message}).` : '')
+  afficherVillages()
+  return !rates.length
+}
+
+function afficherVillages() {
+  const avant = $('village').value
+  const noms = [...new Set(jours.flatMap(communesDuJour))].sort((a, b) => a.localeCompare(b))
+  $('village').replaceChildren(el('option', { value: '' }, 'Tous les villages'), ...noms.map((n) => el('option', { value: n, selected: n === avant }, n)))
+  const douteux = pointsDuJour().filter((p) => !p.rang && p.aVerifier).length
+  $('a-verifier').hidden = !douteux
+  $('a-verifier').firstChild.textContent = `${douteux} point${douteux > 1 ? 's' : ''} tout près d'une limite, village à vérifier`
+}
+
+// Une ligne par lieu traversé dans la commune, plus le départ et l'arrivée.
+function lignesVillage(j, nom) {
+  const km = (m) => (m - j.zero) / 1000
+  const heure = (k) => (k < 0 ? 'défilé, avant le départ réel' : fourchette(j, k) || 'à définir')
+  return passagesCommune(j, nom).flatMap((passage, i) => {
+    const dedans = (k) => passage.morceaux.some((p) => k >= km(p.de) - 0.03 && k <= km(p.a) + 0.03)
+    const lieux = j.lieux.filter((l) => dedans(l.km)).map((l) => ({ nom: l.nom, km: l.km }))
+    for (const p of j.points.filter((p) => ['fictif', 'depart', 'arrivee'].includes(p.type))) {
+      for (const k of p.km.filter(dedans)) {
+        const nomLigne = p.auto && p.type === 'fictif' && !j.points.some((q) => q.type === 'depart') ? 'départ' : typeDe(p.type).nom.toLowerCase()
+        // départ ou arrivée au village même : une seule ligne
+        const lieu = lieux.find((l) => Math.abs(l.km - k) < 0.15)
+        if (lieu) lieu.nom += ` (${nomLigne})`
+        else lieux.push({ nom: nomLigne[0].toUpperCase() + nomLigne.slice(1), km: k })
+      }
+    }
+    lieux.sort((a, b) => a.km - b.km)
+    // la course traverse la commune sans passer par un lieu habité
+    if (!lieux.length) lieux.push({ nom: 'Traversée de la commune', km: km((passage.de + passage.a) / 2) })
+    return lieux.map((l) => ({ passage: i + 1, nom: l.nom, km: nombre(l.km), heure: heure(l.km) }))
+  })
+}
+
+const AUTOUR = 600 // m : points que l'on rattache à la partie habitée la plus proche
+
+// Cartes de la fiche : tous les points de la commune, puis un zoom sur chaque partie habitée.
+function vuesVillage(j, nom, points) {
+  const passagesIci = passagesCommune(j, nom).flatMap((p) => p.morceaux)
+  const trace = passagesIci.filter((p) => p.de < j.tour).flatMap((p) => portion(j.parcours, p.de, p.a))
+  const metres = (a, b) => Math.hypot((a[0] - b[0]) * 73300, (a[1] - b[1]) * 110574)
+  const etendue = (coords) => {
+    const [x, y] = [0, 1].map((i) => coords.map((c) => c[i]))
+    return metres([Math.min(...x), Math.min(...y)], [Math.max(...x), Math.max(...y)])
+  }
+
+  const habites = new Map()
+  for (const l of j.lieux) {
+    const m = l.km * 1000 + j.zero
+    if (!habites.has(l.nom) && passagesIci.some((p) => m >= p.de - 30 && m <= p.a + 30)) {
+      habites.set(l.nom, { nom: l.nom, coord: pointA(j.parcours, m), rue: portion(j.parcours, Math.max(0, m - 150), Math.min(j.fin, m + 150)), points: [] })
+    }
+  }
+  const lieux = [...habites.values()]
+  for (const p of points) {
+    const [proche] = lieux.map((l) => ({ l, d: metres(l.coord, p.coord) })).sort((a, b) => a.d - b.d)
+    if (proche?.d < AUTOUR) proche.l.points.push(p.coord)
+  }
+  const zooms = lieux.sort((a, b) => b.points.length - a.points.length)
+    .filter((l, i) => l.points.length > 1 || (!i && l.points.length))
+    .map((l) => ({ titre: `Zoom sur ${l.nom}`, coords: [...l.points, ...l.rue] }))
+
+  if (!points.length) return [{ titre: 'Traversée de la commune', coords: trace.length ? trace : j.d.trace }]
+  const large = { titre: 'Tous les points de la commune', coords: points.map((p) => p.coord) }
+  // points déjà groupés : le zoom montrerait la même chose
+  const utiles = zooms.filter((z) => etendue(z.coords) < etendue(large.coords) * 0.65)
+  return [large, ...utiles]
+}
+
+async function exporterVillages(e) {
+  const bouton = e.currentTarget
+  if (!(await preparerVillages())) return
+  const choisi = $('village').value
+  const noms = choisi ? [choisi] : [...$('village').options].map((o) => o.value).filter(Boolean)
+  if (!noms.length) return message('Importez d’abord le GPX d’un jour.')
+  const fiches = noms.map((nom) => ({
+    nom,
+    jours: jours.filter((j) => communesDuJour(j).includes(nom)).map((j) => {
+      const points = j.points.filter((p) => p.village === nom && !p.rang)
+      const total = points.reduce((s, p) => s + personnes(p), 0)
+      return {
+        jour: j,
+        nom: nomJour(j),
+        depart: resumeHoraires(j),
+        passages: lignesVillage(j, nom),
+        total: total ? `${total} personne${total > 1 ? 's' : ''} attendue${total > 1 ? 's' : ''}` : '',
+        points: points.map((p) => ({
+          cellules: [nomComplet(p), typeDe(p.type).nom, p.endroit || villageProche(p), String(personnes(p) || '')],
+          consigne: p.consigne ?? '',
+        })),
+        vues: vuesVillage(j, nom, points),
+        surCarte: j.points.filter((p) => p.village === nom || p.auto),
+      }
+    }),
+  }))
+  return pdf(bouton, (m) => m.exporterVillages(fiches, {
+    titre,
+    nomFichier: noms.length === 1 ? `fiche_village_${enNom(noms[0])}.pdf` : 'fiches_villages.pdf',
+    avancement: (n) => message(`Préparation du village ${n} sur ${fiches.length}...`, 0),
+  }))
 }
 
 function telechargerCsv(nom, lignes) {
@@ -1067,14 +1244,14 @@ function telechargerCsv(nom, lignes) {
 
 function exporterListe() {
   telechargerCsv(nomExport() + '.csv', [
-    ['Jour', 'Type', 'Référence', 'Km', 'Passage estimé', 'Personnes', 'Consigne', 'Remarque', 'Latitude', 'Longitude', 'Carte'],
+    ['Jour', 'Type', 'Référence', 'Km', 'Passage estimé', 'Personnes', 'Consigne', 'Remarque', 'Village', 'Position', 'Latitude', 'Longitude', 'Carte'],
     ...pointsVisibles().map((p) => {
       const [lng, lat] = p.coord.map((v) => v.toFixed(6).replace('.', ','))
       return [
         p.jour.nom, typeDe(p.type).nom, p.nom,
         p.horsParcours ? '' : p.km.map((k) => nombre(k)).join(' / '),
         p.horsParcours ? '' : p.km.map((k) => fourchette(p.jour, k)).filter(Boolean).join(' / '),
-        p.rang ? '' : String(personnes(p) || ''), p.consigne ?? '', [p.note, ...alertesDe(p)].filter(Boolean).join(', '), lat, lng, refCourte(p) ? lienPoint(p) : '',
+        p.rang ? '' : String(personnes(p) || ''), p.consigne ?? '', [p.note, ...alertesDe(p), p.aVerifier].filter(Boolean).join(', '), p.village ?? '', p.endroit, lat, lng, refCourte(p) ? lienPoint(p) : '',
       ]
     }),
   ])
@@ -1150,6 +1327,13 @@ function brancher() {
   }
   $('pdf').onclick = exporterCarte
   $('csv').onclick = exporterListe
+  $('exporter').ontoggle = () => { if ($('exporter').open) preparerVillages() }
+  $('fiche-village').onclick = exporterVillages
+  $('voir-limites').onclick = () => {
+    $('recherche').value = 'limite '
+    if (document.body.dataset.vue === 'filtres') montrerVue('points')
+    afficherListe()
+  }
   $('fiches').onclick = (e) => exporterFiches(pointsDuJour().filter((p) => p.type === 'signaleur'), e.target)
   $('modifier').onclick = () => expliquer(() => changerMode('points'))
   $('ajouter').onclick = () => expliquer(() => changerMode('ajout'))
@@ -1212,3 +1396,5 @@ alertes.push(allerA(cible), ...erreurs)
 message(alertes.filter(Boolean).join(' '), 0)
 // brouillons d'une session précédente
 if (EN_LOCAL) for (const j of jours) if (j.brouillon && !j.perime) ecrireFichier(j)
+// en local, les communes sont enregistrées dans les fichiers : le site publié n'a plus à les chercher
+if (EN_LOCAL) for (const j of jours) if (!j.perime) situerJour(j).catch((e) => console.warn(j.nom, e.message))

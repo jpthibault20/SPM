@@ -21,13 +21,18 @@
       <h2>Types de point <span class="liens"><button id="types-tous">tous</button> <button id="types-aucun">aucun</button></span></h2>
       <div id="types"></div>
 
-      <details>
+      <details id="exporter">
         <summary>Exporter</summary>
         <p class="ligne">
           <button id="pdf">Carte affichée, en PDF</button>
           <select id="format" aria-label="Format du PDF"><option>A4</option><option>A3</option></select>
         </p>
         <p class="ligne"><button id="fiches">Toutes les fiches signaleur, en PDF</button></p>
+        <p class="ligne">
+          <button id="fiche-village">Fiche village, en PDF</button>
+          <select id="village" aria-label="Village"><option value="">Tous les villages</option></select>
+        </p>
+        <p id="a-verifier" class="note" hidden><span></span> <span class="liens"><button id="voir-limites">voir</button></span></p>
         <p class="ligne"><button id="csv">Liste des points, en CSV</button></p>
       </details>
 

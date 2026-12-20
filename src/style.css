@@ -76,6 +76,9 @@ details[open] { padding-bottom: 8px; }
 .brouillon.ok { border-color: var(--ligne); background: #fafaf8; font-size: 13px; }
 .brouillon button { margin: 4px 0 0; }
 
+#village { flex: 1; min-width: 0; max-width: 100%; }
+#a-verifier button { font-size: 12px; }
+
 /* --- liste des points */
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 td, th { padding: 5px 4px; border-bottom: 1px solid var(--ligne); vertical-align: top; }

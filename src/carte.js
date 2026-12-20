@@ -244,10 +244,12 @@ export function ajouterCalques(carte, jours) {
       'text-field': ['get', 'etiquette'],
       'text-font': ['Source Sans Pro Bold'],
       'text-size': 13,
-      'text-anchor': 'left',
-      'text-offset': [1.1, 0],
+      // le nom se met du côté où il y a de la place
+      'text-variable-anchor': ['left', 'right', 'top', 'bottom', 'top-left', 'bottom-left', 'top-right', 'bottom-right'],
+      'text-radial-offset': 1.1,
       'text-max-width': 14,
-      'text-justify': 'left',
+      'text-justify': 'auto',
+      'text-padding': 1,
     },
     paint: { 'text-color': '#000', 'text-halo-color': '#fff', 'text-halo-width': 2 },
   })

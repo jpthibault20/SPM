@@ -10,9 +10,12 @@ export const vide = () => ({
   tours: 1, // nombre de fois où le tracé est parcouru
   trace: [],
   altitudes: null, // { pas, valeurs }
-  points: [], // { type, num, coord, consigne, personnes, choix }, choix : rangs des passages où le point compte
+  // { type, num, coord, consigne, personnes, choix }, choix : rangs des passages où le point compte
+  // lieu : commune et position trouvées par l'IGN ; commune et position : corrections faites à la main
+  points: [],
   villages: null, // [{ nom, coord, manuel }], null tant que la recherche n'a pas été faite
   villagesRetires: [],
+  communes: null, // communes traversées sur un tour : [{ nom, de, a }] en mètres depuis le début du GPX
   // Ajoutés à chaque modification : fichier (son nom), modifieLe (date) et,
   // pour une proposition faite sur le site, partiDe (date de la version de départ).
 })

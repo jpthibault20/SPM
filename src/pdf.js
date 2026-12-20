@@ -1,4 +1,4 @@
-import { ajouterCalques, creerCarte, dessinerPicto, majPoints, majTraces, nombreEchecs, reprendreDalles } from './carte.js'
+import { ajouterCalques, creerCarte, dessinerPicto, majPoints, majTraces, maplibregl, nombreEchecs, reprendreDalles } from './carte.js'
 import { dessinerProfil } from './profil.js'
 
 const FORMATS = { A4: [210, 297], A3: [297, 420] }
@@ -131,11 +131,9 @@ const DETAIL = { l: 190, h: 115, zoom: 17.2 }
 const APPROCHE = { l: 190, h: 62, zoom: 13.8 }
 const PX = 4 // pixels d'écran par millimètre de papier
 
-// fiches : [{ jour, points, zones, coord, nom, type, sousTitre, infos: [[libellé, texte]] }]
-export async function exporterFiches(fiches, { nomFichier, avancement }) {
-  const { jsPDF } = await import('jspdf')
-  const doc = new jsPDF({ format: 'a4' })
-  // une carte à part, hors de l'écran : la fiche ne dépend pas de la taille de la fenêtre
+// Une carte à part, hors de l'écran : la fiche ne dépend pas de la taille de la fenêtre.
+// dessiner reçoit vue(taille, cadrage), qui renvoie l'image à passer à poser().
+async function avecCarte(jours, dessiner) {
   const boite = document.createElement('div')
   boite.style.cssText = `position:fixed;left:-5000px;top:0;width:${DETAIL.l * PX}px;height:${DETAIL.h * PX}px`
   document.body.append(boite)
@@ -144,30 +142,51 @@ export async function exporterFiches(fiches, { nomFichier, avancement }) {
     let erreurFond = ''
     carte = await creerCarte(boite, (m) => { erreurFond = m }, { pixelRatio: 2, interactive: false, fadeDuration: 0 })
     if (erreurFond) throw new Error(erreurFond)
-    const jours = [...new Set(fiches.map((f) => f.jour))]
     ajouterCalques(carte, jours)
-
-    const vue = async ({ l, h, zoom }, coord) => {
+    // sur une fiche, chaque point garde son picto et son numéro, même vu de loin
+    carte.setLayoutProperty('postes-loin', 'visibility', 'none')
+    for (const calque of ['postes', 'points-noms']) carte.setLayerZoomRange(calque, 0, 24)
+    const vue = async ({ l, h }, { center, zoom, coords }) => {
       boite.style.height = h * PX + 'px'
       carte.resize()
-      carte.jumpTo({ center: coord, zoom })
+      if (coords) {
+        const bords = new maplibregl.LngLatBounds()
+        for (const c of coords) bords.extend(c)
+        // plus de place à droite, où s'écrivent les numéros
+        carte.fitBounds(bords, { padding: { top: 30, bottom: 30, left: 35, right: 60 }, maxZoom: 17.2, animate: false })
+      } else carte.jumpTo({ center, zoom })
       return { img: await lireImage(carte), metresParMm: metresParPixel(carte) * PX, l, h }
     }
-    const poser = ({ img, metresParMm, l, h }, y) => {
-      doc.addImage(img, 'JPEG', MARGE, y, l, h)
-      doc.setDrawColor(0).setLineWidth(0.2).rect(MARGE, y, l, h)
-      echelle(doc, MARGE, y + h + 4, metresParMm)
-      doc.text('Les flèches indiquent le sens de la course', MARGE + l / 2, y + h + 5, { align: 'center' })
-      doc.text('Fond de carte © IGN', MARGE + l, y + h + 5, { align: 'right' })
+    const contenu = (jour, points, zones) => {
+      majTraces(carte, jours.map((j) => ({ ...j, visible: j === jour })))
+      majPoints(carte, points, zones)
     }
+    await dessiner(vue, contenu)
+  } finally {
+    carte?.remove()
+    boite.remove()
+  }
+}
 
+function poser(doc, { img, metresParMm, l, h }, y) {
+  doc.addImage(img, 'JPEG', MARGE, y, l, h)
+  doc.setDrawColor(0).setLineWidth(0.2).rect(MARGE, y, l, h)
+  echelle(doc, MARGE, y + h + 4, metresParMm)
+  doc.text('Les flèches indiquent le sens de la course', MARGE + l / 2, y + h + 5, { align: 'center' })
+  doc.text('Fond de carte © IGN', MARGE + l, y + h + 5, { align: 'right' })
+}
+
+// fiches : [{ jour, points, zones, coord, nom, type, sousTitre, infos: [[libellé, texte]] }]
+export async function exporterFiches(fiches, { nomFichier, avancement }) {
+  const { jsPDF } = await import('jspdf')
+  const doc = new jsPDF({ format: 'a4' })
+  await avecCarte([...new Set(fiches.map((f) => f.jour))], async (vue, contenu) => {
     for (const [i, f] of fiches.entries()) {
       avancement(i + 1)
       if (i) doc.addPage()
-      majTraces(carte, jours.map((j) => ({ ...j, visible: j === f.jour })))
-      majPoints(carte, f.points, f.zones)
-      const detail = await vue(DETAIL, f.coord)
-      const approche = await vue(APPROCHE, f.coord)
+      contenu(f.jour, f.points, f.zones)
+      const detail = await vue(DETAIL, { center: f.coord, zoom: DETAIL.zoom })
+      const approche = await vue(APPROCHE, { center: f.coord, zoom: APPROCHE.zoom })
 
       doc.setTextColor(0).setFont('helvetica', 'bold').setFontSize(22).text(f.nom, MARGE, 20)
       doc.addImage(dessinerPicto(f.type).toDataURL(), 'PNG', 188, 11, 12, 12)
@@ -185,13 +204,110 @@ export async function exporterFiches(fiches, { nomFichier, avancement }) {
         doc.addPage()
         y = MARGE
       }
-      poser(detail, y)
-      poser(approche, y + DETAIL.h + 9)
+      poser(doc, detail, y)
+      poser(doc, approche, y + DETAIL.h + 9)
     }
-  } finally {
-    carte?.remove()
-    boite.remove()
+  })
+  doc.save(nomFichier)
+}
+
+// --- Fiches par village : pour chaque jour, les heures de passage, une carte et les points
+
+// la hauteur suit la forme du terrain, pour ne pas imprimer de vide sur les côtés
+function tailleVillage(coords) {
+  const [x, y] = [0, 1].map((i) => coords.map((c) => c[i]))
+  const large = (Math.max(...x) - Math.min(...x)) * Math.cos((y[0] * Math.PI) / 180)
+  const haut = Math.max(...y) - Math.min(...y)
+  const h = large || haut ? (190 - 24) * (haut / (large || 1e-9)) + 15 : 80
+  return { l: 190, h: Math.round(Math.max(75, Math.min(125, h))) }
+}
+
+// fiches : [{ nom, jours: [{ jour, nom, depart, passages, points, surCarte, total, vues: [{ titre, coords }] }] }]
+export async function exporterVillages(fiches, { titre, nomFichier, avancement }) {
+  const { jsPDF } = await import('jspdf')
+  const doc = new jsPDF({ format: 'a4' })
+  let y
+  let village
+
+  const page = (suite) => {
+    doc.addPage()
+    doc.setTextColor(0).setFont('helvetica', 'bold').setFontSize(suite ? 11 : 22).text(village + (suite ? ' (suite)' : ''), MARGE, suite ? 15 : 20)
+    doc.setFont('helvetica', 'normal').setFontSize(9).text('Édité le ' + new Date().toLocaleDateString('fr-FR'), 200, 15, { align: 'right' })
+    y = suite ? 24 : 27
   }
+  const place = (h) => { if (y + h > 285) page(true) }
+
+  // colonnes : [{ titre, x, l, droite }]
+  const tableau = (colonnes, lignes) => {
+    const rangee = (cellules, gras, petit) => {
+      doc.setFont('helvetica', gras ? 'bold' : 'normal').setFontSize(10)
+      const textes = cellules.map((c, i) => doc.splitTextToSize(String(c), colonnes[i].l))
+      doc.setFontSize(9)
+      const notes = petit ? doc.splitTextToSize(petit, 150) : []
+      const haut = Math.max(...textes.map((t) => t.length)) * 4.4
+      const h = haut + notes.length * 4 + 2.4
+      return { h, dessiner: () => {
+        doc.setFont('helvetica', gras ? 'bold' : 'normal').setFontSize(10)
+        textes.forEach((t, i) => doc.text(t, colonnes[i].droite ? colonnes[i].x + colonnes[i].l : colonnes[i].x, y, { align: colonnes[i].droite ? 'right' : 'left' }))
+        if (notes.length) doc.setFontSize(9).setTextColor(80).text(notes, colonnes[0].x + 4, y + haut).setTextColor(0)
+        doc.setDrawColor(gras ? 90 : 200).setLineWidth(0.1).line(MARGE, y + h - 4.6, 200, y + h - 4.6)
+        y += h
+      } }
+    }
+    const entete = rangee(colonnes.map((c) => c.titre), true)
+    place(entete.h + 8)
+    entete.dessiner()
+    for (const { cellules, note } of lignes) {
+      const r = rangee(cellules, false, note)
+      if (y + r.h > 285) {
+        page(true)
+        entete.dessiner()
+      }
+      r.dessiner()
+    }
+  }
+
+  await avecCarte([...new Set(fiches.flatMap((f) => f.jours.map((x) => x.jour)))], async (vue, contenu) => {
+    for (const [i, f] of fiches.entries()) {
+      avancement(i + 1)
+      village = f.nom
+      page(false)
+      doc.setFontSize(11).text(titre, MARGE, y)
+      y += 11
+      for (const x of f.jours) {
+        place(60)
+        doc.setFont('helvetica', 'bold').setFontSize(14).text(x.nom, MARGE, y)
+        doc.setFont('helvetica', 'normal').setFontSize(9).text(doc.splitTextToSize(x.depart, 190), MARGE, y + 5)
+        y += 13
+        if (x.passages.length) {
+          tableau([{ titre: 'Passage', x: 11, l: 18 }, { titre: 'Lieu', x: 32, l: 85 }, { titre: 'Km', x: 118, l: 18, droite: true }, { titre: 'Heure de passage estimée', x: 146, l: 54 }],
+            x.passages.map((p) => ({ cellules: [p.passage, p.nom, p.km, p.heure] })))
+          y += 3
+        }
+        contenu(x.jour, x.surCarte, x.jour.zones)
+        for (const v of x.vues) {
+          const taille = tailleVillage(v.coords)
+          // un zoom suit : la vue large lui laisse de la place sur la même page
+          if (x.vues.length > 1 && v === x.vues[0]) taille.h = Math.min(taille.h, 88)
+          // un peu moins haute plutôt qu'un grand blanc en bas de page
+          const reste = Math.floor(285 - y - 12)
+          if (reste >= 75) taille.h = Math.min(taille.h, reste)
+          const carte = await vue(taille, { coords: v.coords })
+          place(taille.h + 12)
+          doc.setFont('helvetica', 'bold').setFontSize(10).text(v.titre, MARGE, y)
+          poser(doc, carte, y + 2.5)
+          y += taille.h + 16
+        }
+        if (x.points.length) {
+          tableau([{ titre: 'Point', x: 11, l: 34 }, { titre: 'Type', x: 47, l: 34 }, { titre: 'Position', x: 83, l: 94 }, { titre: 'Personnes', x: 179, l: 20, droite: true }],
+            x.points.map((p) => ({ cellules: p.cellules, note: p.consigne })))
+          doc.setFont('helvetica', 'bold').setFontSize(10).text([`${x.points.length} point${x.points.length > 1 ? 's' : ''}`, x.total].filter(Boolean).join(', '), 11, y + 1)
+        } else doc.setFont('helvetica', 'normal').setFontSize(10).text('Aucun point dans cette commune.', 11, y)
+        y += 14
+      }
+    }
+  })
+  doc.deletePage(1) // page blanche créée par jsPDF
   doc.save(nomFichier)
 }
 

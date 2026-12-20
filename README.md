@@ -12,6 +12,12 @@ Carte des trois parcours et des postes (signaleurs, motos, barrières, ravitaill
 
 Réimporter un GPX change le tracé mais ne déplace et ne supprime aucun point. Un poste peut être à l'écart du tracé, il est alors noté « hors parcours ».
 
+## Fiches par village
+
+« Exporter », puis « Fiche village » : un PDF par commune avec, pour chaque jour, les heures de passage (tous les tours compris), une carte de tous les points, un zoom sur la partie habitée et les points avec leur position et le nombre de personnes.
+
+La commune et la position de chaque point (« Croisement D722 / D122 ») sont trouvées avec les limites et les routes de l'IGN. À moins de 50 m d'une limite, le point est signalé « à vérifier » : choisir le village dans sa fiche règle la question. La position se corrige au même endroit.
+
 ## Enregistrer et publier
 
 **En local** (`npm run dev`), chaque changement est écrit directement dans `public/parcours/`. Il reste à envoyer le projet sur GitHub, et Vercel republie le site.
