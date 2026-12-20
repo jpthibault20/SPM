@@ -16,6 +16,7 @@ export const vide = () => ({
   villages: null, // [{ nom, coord, manuel }], null tant que la recherche n'a pas été faite
   villagesRetires: [],
   communes: null, // communes traversées sur un tour : [{ nom, de, a }] en mètres depuis le début du GPX
+  rattachement: null, // version de la recherche des communes (REGLE)
   // Ajoutés à chaque modification : fichier (son nom), modifieLe (date) et,
   // pour une proposition faite sur le site, partiDe (date de la version de départ).
 })

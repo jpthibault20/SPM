@@ -1,4 +1,4 @@
-import { passagesCommune, situer, traversees } from './communes.js'
+import { passagesVillage, rattachement, REGLE, situer, traversees } from './communes.js'
 import { contact, titre, jours as config, types } from './config.js'
 import { denivele, passages, pointA, portion, preparer } from './geo.js'
 import { fusionner, fusionnerVillages, lireFichier, lireJour, lireReference, listeNumeros, numerosPassages, numeroSuivant, personnes, refCourte, reference, refusReference, typeDe, vide } from './donnees.js'
@@ -66,11 +66,6 @@ function charger(j, d) {
   if (finales.length) arrivee.passages = finales
 
   for (const p of points) {
-    // un point déplacé depuis la recherche est à situer de nouveau
-    p.situe = p.lieu?.en === String(p.coord) ? p.lieu : null
-    p.village = p.commune ?? p.situe?.commune ?? null
-    p.endroit = p.position ?? p.situe?.position ?? ''
-    p.aVerifier = !p.commune && p.situe?.limite.length ? `limite ${[p.situe.commune, ...p.situe.limite].filter(Boolean).join(' / ')}` : ''
     p.tousPassages = p.passages
     const choisis = AU_CHOIX.includes(p.type) && p.choix ? p.passages.filter((_, i) => p.choix.includes(i)) : []
     if (choisis.length) p.passages = choisis
@@ -130,7 +125,20 @@ function charger(j, d) {
     // une route qui frôle deux fois le même village en moins d'un kilomètre
     .filter((v, i, liste) => !liste.slice(0, i).some((u) => u.nom === v.nom && v.km - u.km < 1))
 
-  Object.assign(j, { d, tour, parcours, points, zones, lieux, zero, fin, longueur: (fin - zero) / 1000 })
+  const { village, traversee, secteurs } = rattachement(d, parcours)
+  for (const p of points) {
+    // un point déplacé depuis la recherche est à situer de nouveau
+    p.situe = p.lieu?.en === String(p.coord) ? p.lieu : null
+    p.village = p.commune ?? (p.situe ? village(p.situe.commune, p.coord) : null)
+    p.endroit = p.position ?? p.situe?.position ?? ''
+    p.aVerifier = ''
+    if (p.commune || !p.situe) continue
+    const possibles = new Set([p.village, ...p.situe.limite.map((c) => village(c, p.coord))])
+    if (possibles.size > 1) p.aVerifier = `à vérifier : limite ${[...possibles].join(' / ')}`
+    else if (!traversee(p.situe.commune)) p.aVerifier = `à vérifier : ${p.situe.commune ?? 'commune inconnue'}, pas de village traversé`
+  }
+
+  Object.assign(j, { d, tour, parcours, points, zones, lieux, secteurs, zero, fin, longueur: (fin - zero) / 1000 })
 }
 
 // Un fichier récupéré sur plusieurs appareils peut contenir deux fois la même référence.
@@ -222,22 +230,24 @@ function modifier(j, action) {
   situerJour(j).catch(() => {}) // sans réseau, ce sera fait avant l'export
 }
 
-const aSituer = (j) => j.d.points.filter((p) => p.lieu?.en !== String(p.coord))
+// rattachement absent ou fait avec une règle plus ancienne (fichier téléchargé avant une mise à jour) : tout est refait
+const ancienneRegle = (j) => j.d.rattachement !== REGLE
+const aSituer = (j) => j.d.points.filter((p) => ancienneRegle(j) || p.lieu?.en !== String(p.coord))
+const incomplet = (j) => aSituer(j).length || (ancienneRegle(j) && j.d.trace.length > 1)
 
 // Cherche la commune et la position des points qui ne les ont pas encore.
 function situerJour(j) {
   j.recherche = (j.recherche ?? Promise.resolve()).catch(() => {}).then(async () => {
     const trace = JSON.stringify(j.d.trace)
     const coords = [...new Map(aSituer(j).map((p) => [String(p.coord), p.coord])).values()]
-    const sansCommunes = !j.d.communes && j.d.trace.length > 1
-    if (!coords.length && !sansCommunes) return
-    const [lieux, communes] = await Promise.all([coords.length ? situer(coords) : [], sansCommunes ? traversees(j.d.trace) : null])
+    if (!incomplet(j)) return
+    const [lieux, communes] = await Promise.all([coords.length ? situer(coords) : [], ancienneRegle(j) ? traversees(j.d.trace) : null])
     const d = structuredClone(j.d) // relu ici : il a pu changer pendant la recherche
     for (const p of d.points) {
       const i = coords.findIndex((c) => String(c) === String(p.coord))
       if (i >= 0) p.lieu = { en: String(p.coord), ...lieux[i] }
     }
-    if (communes && JSON.stringify(d.trace) === trace) d.communes = communes
+    if (communes && JSON.stringify(d.trace) === trace) Object.assign(d, { communes, rattachement: REGLE })
     charger(j, d)
     // ce n'est pas une modification de la personne : sur le site, cela ne crée pas de brouillon
     if (EN_LOCAL || j.brouillon) enregistrer(j)
@@ -781,11 +791,12 @@ function formulaire(p) {
   const blocNum = el('label', {}, 'Numéro', num)
   const nb = el('input', { type: 'number', min: 0, step: 1, value: personnes(p) })
   const refus = el('div', { className: 'alerte' })
-  // proposées : la commune trouvée et ses voisines d'abord, puis toutes celles du jour
-  const trouvee = p.situe?.commune
-  const communes = [...new Set([trouvee, ...(p.situe?.limite ?? []), p.commune, ...(j.d.communes ?? []).map((c) => c.nom).sort((a, b) => a.localeCompare(b))].filter(Boolean))]
-  const village = el('select', {}, el('option', { value: '' }, trouvee ? `Automatique (${trouvee})` : 'Automatique'),
-    ...communes.map((nom) => el('option', { value: nom, selected: nom === p.commune }, nom)))
+  // proposés : les villages du tableau des horaires, du plus proche au plus loin
+  const eloignement = (v) => new maplibregl.LngLat(...v.coord).distanceTo(new maplibregl.LngLat(...p.coord))
+  const proches = [...(j.d.villages ?? [])].sort((a, b) => eloignement(a) - eloignement(b)).map((v) => v.nom)
+  const trouve = p.situe && rattachement(j.d, j.parcours).village(p.situe.commune, p.coord)
+  const village = el('select', {}, el('option', { value: '' }, trouve ? `Automatique (${trouve})` : 'Automatique'),
+    ...[...new Set([...proches, p.commune].filter(Boolean))].map((nom) => el('option', { value: nom, selected: nom === p.commune }, nom)))
   const position = el('input', { value: p.position ?? '', placeholder: p.situe?.position || 'Croisement, rue...' })
   const consigne = el('textarea', { value: p.consigne ?? (p.type === 'autre' ? p.nom : ''), rows: 3 })
 
@@ -877,7 +888,7 @@ function formulaire(p) {
     blocPassages,
     el('label', {}, 'Personnes attendues', nb),
     el('label', {}, 'Position', position),
-    el('label', {}, p.aVerifier ? `Village, à vérifier : ${p.aVerifier}` : 'Village', village),
+    el('label', {}, p.aVerifier ? `Village, ${p.aVerifier}` : 'Village', village),
     el('label', {}, 'Consigne', consigne),
     refus,
     el('p', { className: 'ligne' }, el('button', { type: 'submit', className: 'principal' }, p.nouveau ? 'Ajouter' : 'Enregistrer'),
@@ -1010,7 +1021,7 @@ async function importer(e) {
     jourTiroir = j
     modifier(j, (d) => {
       if (lu.jour) return Object.assign(d, lu.jour)
-      if (nouveauTrace) Object.assign(d, { trace: lu.trace, altitudes: null, communes: null })
+      if (nouveauTrace) Object.assign(d, { trace: lu.trace, altitudes: null, communes: null, rattachement: null })
       const parcours = preparer(d.trace)
       bilan = fusionner(d, lu.points, jours.filter((x) => x !== j).map((x) => x.d), (c) => passages(parcours, c).passages[0])
     })
@@ -1118,14 +1129,14 @@ function exporterFiches(points, bouton) {
 
 // --- Fiches par village
 
-const communesDuJour = (j) => [...new Set([
-  ...(j.d.communes ?? []).map((c) => c.nom).filter((nom) => passagesCommune(j, nom).length),
+const villagesDuJour = (j) => [...new Set([
+  ...j.lieux.map((l) => l.nom),
   ...j.points.map((p) => p.village).filter(Boolean),
 ])]
 
 // Cherche ce qui manque, puis remplit la liste des villages. Renvoie false si l'IGN ne répond pas.
 async function preparerVillages() {
-  const incomplets = jours.filter((j) => aSituer(j).length || (!j.d.communes && j.d.trace.length > 1))
+  const incomplets = jours.filter(incomplet)
   if (incomplets.length) message('Recherche des communes...', 0)
   const rates = (await Promise.allSettled(incomplets.map(situerJour))).filter((r) => r.status === 'rejected')
   if (incomplets.length) message(rates.length ? `Les communes n'ont pas pu être cherchées (${rates[0].reason.message}).` : '')
@@ -1135,20 +1146,26 @@ async function preparerVillages() {
 
 function afficherVillages() {
   const avant = $('village').value
-  const noms = [...new Set(jours.flatMap(communesDuJour))].sort((a, b) => a.localeCompare(b))
+  const noms = [...new Set(jours.flatMap(villagesDuJour))].sort((a, b) => a.localeCompare(b))
   $('village').replaceChildren(el('option', { value: '' }, 'Tous les villages'), ...noms.map((n) => el('option', { value: n, selected: n === avant }, n)))
   const douteux = pointsDuJour().filter((p) => !p.rang && p.aVerifier).length
   $('a-verifier').hidden = !douteux
-  $('a-verifier').firstChild.textContent = `${douteux} point${douteux > 1 ? 's' : ''} tout près d'une limite, village à vérifier`
+  $('a-verifier').firstChild.textContent = `${douteux} point${douteux > 1 ? 's' : ''} dont le village est à vérifier`
 }
 
-// Une ligne par lieu traversé dans la commune, plus le départ et l'arrivée.
+// Les heures du tableau pour ce village, plus le départ et l'arrivée. La course peut aussi repasser
+// à l'écart du village : on ne le dit que si un de ses points s'y trouve.
 function lignesVillage(j, nom) {
   const km = (m) => (m - j.zero) / 1000
   const heure = (k) => (k < 0 ? 'défilé, avant le départ réel' : fourchette(j, k) || 'à définir')
-  return passagesCommune(j, nom).flatMap((passage, i) => {
+  const siens = j.points.filter((p) => p.village === nom)
+  const ici = passagesVillage(j, nom).filter((p) => {
+    const dans = (m) => m >= p.de - 30 && m <= p.a + 30
+    return j.lieux.some((l) => l.nom === nom && dans(l.km * 1000 + j.zero)) || siens.some((s) => s.tousPassages.some(dans))
+  })
+  return ici.flatMap((passage, i) => {
     const dedans = (k) => passage.morceaux.some((p) => k >= km(p.de) - 0.03 && k <= km(p.a) + 0.03)
-    const lieux = j.lieux.filter((l) => dedans(l.km)).map((l) => ({ nom: l.nom, km: l.km }))
+    const lieux = j.lieux.filter((l) => l.nom === nom && dedans(l.km)).map((l) => ({ nom: l.nom, km: l.km }))
     for (const p of j.points.filter((p) => ['fictif', 'depart', 'arrivee'].includes(p.type))) {
       for (const k of p.km.filter(dedans)) {
         const nomLigne = p.auto && p.type === 'fictif' && !j.points.some((q) => q.type === 'depart') ? 'départ' : typeDe(p.type).nom.toLowerCase()
@@ -1159,18 +1176,17 @@ function lignesVillage(j, nom) {
       }
     }
     lieux.sort((a, b) => a.km - b.km)
-    // la course traverse la commune sans passer par un lieu habité
-    if (!lieux.length) lieux.push({ nom: 'Traversée de la commune', km: km((passage.de + passage.a) / 2) })
+    if (!lieux.length) lieux.push({ nom: 'Hors du village', km: km((passage.de + passage.a) / 2) })
     return lieux.map((l) => ({ passage: i + 1, nom: l.nom, km: nombre(l.km), heure: heure(l.km) }))
   })
 }
 
 const AUTOUR = 600 // m : points que l'on rattache à la partie habitée la plus proche
 
-// Cartes de la fiche : tous les points de la commune, puis un zoom sur chaque partie habitée.
+// Cartes de la fiche : tous les points du village, puis un zoom sur chaque partie habitée.
 function vuesVillage(j, nom, points) {
-  const passagesIci = passagesCommune(j, nom).flatMap((p) => p.morceaux)
-  const trace = passagesIci.filter((p) => p.de < j.tour).flatMap((p) => portion(j.parcours, p.de, p.a))
+  const passagesIci = passagesVillage(j, nom).flatMap((p) => p.morceaux)
+  const trace = passagesIci.filter((p) => p.propre && p.de < j.tour).flatMap((p) => portion(j.parcours, p.de, p.a))
   const metres = (a, b) => Math.hypot((a[0] - b[0]) * 73300, (a[1] - b[1]) * 110574)
   const etendue = (coords) => {
     const [x, y] = [0, 1].map((i) => coords.map((c) => c[i]))
@@ -1180,7 +1196,7 @@ function vuesVillage(j, nom, points) {
   const habites = new Map()
   for (const l of j.lieux) {
     const m = l.km * 1000 + j.zero
-    if (!habites.has(l.nom) && passagesIci.some((p) => m >= p.de - 30 && m <= p.a + 30)) {
+    if (l.nom === nom && !habites.has(l.nom) && passagesIci.some((p) => m >= p.de - 30 && m <= p.a + 30)) {
       habites.set(l.nom, { nom: l.nom, coord: pointA(j.parcours, m), rue: portion(j.parcours, Math.max(0, m - 150), Math.min(j.fin, m + 150)), points: [] })
     }
   }
@@ -1193,8 +1209,8 @@ function vuesVillage(j, nom, points) {
     .filter((l, i) => l.points.length > 1 || (!i && l.points.length))
     .map((l) => ({ titre: `Zoom sur ${l.nom}`, coords: [...l.points, ...l.rue] }))
 
-  if (!points.length) return [{ titre: 'Traversée de la commune', coords: trace.length ? trace : j.d.trace }]
-  const large = { titre: 'Tous les points de la commune', coords: points.map((p) => p.coord) }
+  if (!points.length) return [{ titre: 'Traversée du village', coords: trace.length ? trace : j.d.trace }]
+  const large = { titre: 'Tous les points du village', coords: points.map((p) => p.coord) }
   // points déjà groupés : le zoom montrerait la même chose
   const utiles = zooms.filter((z) => etendue(z.coords) < etendue(large.coords) * 0.65)
   return [large, ...utiles]
@@ -1208,7 +1224,7 @@ async function exporterVillages(e) {
   if (!noms.length) return message('Importez d’abord le GPX d’un jour.')
   const fiches = noms.map((nom) => ({
     nom,
-    jours: jours.filter((j) => communesDuJour(j).includes(nom)).map((j) => {
+    jours: jours.filter((j) => villagesDuJour(j).includes(nom)).map((j) => {
       const points = j.points.filter((p) => p.village === nom && !p.rang)
       const total = points.reduce((s, p) => s + personnes(p), 0)
       return {
@@ -1330,7 +1346,7 @@ function brancher() {
   $('exporter').ontoggle = () => { if ($('exporter').open) preparerVillages() }
   $('fiche-village').onclick = exporterVillages
   $('voir-limites').onclick = () => {
-    $('recherche').value = 'limite '
+    $('recherche').value = 'à vérifier'
     if (document.body.dataset.vue === 'filtres') montrerVue('points')
     afficherListe()
   }

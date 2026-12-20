@@ -16,6 +16,11 @@ Réimporter un GPX change le tracé mais ne déplace et ne supprime aucun point.
 
 « Exporter », puis « Fiche village » : un PDF par commune avec, pour chaque jour, les heures de passage (tous les tours compris), une carte de tous les points, un zoom sur la partie habitée et les points avec leur position et le nombre de personnes.
 
+Les villages sont ceux du tableau « Villages et horaires », et eux seuls : y ajouter ou retirer un village change aussi le rattachement des points. Un point va :
+
+1. au village traversé de sa commune, le plus proche s'il y en a plusieurs (une ancienne commune dont l'IGN a gardé les limites compte à part) ;
+2. si la course n'y traverse aucun village, au village traversé le plus proche ; le point est alors « à vérifier ».
+
 La commune et la position de chaque point (« Croisement D722 / D122 ») sont trouvées avec les limites et les routes de l'IGN. À moins de 50 m d'une limite, le point est signalé « à vérifier » : choisir le village dans sa fiche règle la question. La position se corrige au même endroit.
 
 ## Enregistrer et publier

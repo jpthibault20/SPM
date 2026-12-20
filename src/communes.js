@@ -1,11 +1,14 @@
 // Rattache les points et le tracé aux communes, et décrit la position d'un point
 // par les routes qui s'y croisent. Données IGN (BD TOPO).
-import { pointA, preparer } from './geo.js'
+import { passages, pointA, preparer } from './geo.js'
 
 const WFS = 'https://data.geopf.fr/wfs?'
 const LIMITE = 50 // m : plus près que ça d'une autre commune, le rattachement est à vérifier
 const CROISEMENT = 25 // m : rayon dans lequel on cherche les routes d'un carrefour
-const COUPURE = 1000 // m : une sortie de commune plus courte que ça ne compte pas
+const COUPURE = 1000 // m : une sortie du secteur d'un village plus courte que ça ne compte pas
+
+// À changer quand ce qui est cherché à l'IGN change : les fichiers déjà remplis seront refaits.
+export const REGLE = 3
 
 const EST = 111320 * Math.cos((48.8 * Math.PI) / 180)
 const NORD = 110574
@@ -53,9 +56,15 @@ function contient({ cadre, anneaux }, [x, y]) {
   return dedans
 }
 
+// Les anciennes communes (associées ou déléguées, comme Griesbach-le-Bastberg à Bouxwiller)
+// comptent à part : elles passent avant la commune qui les contient.
 async function contours(coords) {
-  const liste = await objets('commune', ['nom_officiel'], boite(coords, LIMITE * 2))
-  return liste.map((f) => {
+  const zone = boite(coords, LIMITE * 2)
+  const [communes, anciennes] = await Promise.all([
+    objets('commune', ['nom_officiel', 'code_insee'], zone),
+    objets('commune_associee_ou_deleguee', ['nom_officiel', 'code_insee_de_la_commune_de_rattach'], zone),
+  ])
+  return [...anciennes, ...communes].map((f) => {
     const anneaux = f.geometry.type === 'Polygon' ? f.geometry.coordinates : f.geometry.coordinates.flat()
     const cadre = [Infinity, Infinity, -Infinity, -Infinity]
     for (const [x, y] of anneaux.flat()) {
@@ -64,7 +73,7 @@ async function contours(coords) {
       cadre[2] = Math.max(cadre[2], x)
       cadre[3] = Math.max(cadre[3], y)
     }
-    return { nom: f.properties.nom_officiel, anneaux, cadre }
+    return { nom: f.properties.nom_officiel, code: f.properties.code_insee, mere: f.properties.code_insee_de_la_commune_de_rattach, anneaux, cadre }
   })
 }
 
@@ -84,21 +93,55 @@ export async function traversees(trace) {
   return liste.map(({ commune, de, a }) => ({ nom: commune.nom, de, a }))
 }
 
-// Passages de la course dans une commune, tous tours compris : [{ de, a }] en mètres.
-export function passagesCommune(j, nom) {
+// Les villages d'un jour sont ceux du tableau des horaires, et eux seuls. Un endroit va
+// au village traversé de sa commune (le plus proche s'il y en a plusieurs) ; si la course
+// n'en traverse aucun dans cette commune, au village traversé le plus proche.
+export function rattachement(d, parcours) {
+  const communes = d.communes ?? []
+  const villages = (d.villages ?? []).map((v) => {
+    const [m] = passages(parcours, v.coord).passages
+    return { nom: v.nom, coord: v.coord, commune: communes.find((c) => m >= c.de - 25 && m <= c.a + 25)?.nom }
+  })
+  const traversee = (commune) => villages.some((v) => v.commune === commune)
+  const village = (commune, coord) => {
+    const dedans = villages.filter((v) => v.commune === commune)
+    let proche = { nom: commune, d: Infinity }
+    for (const v of dedans.length ? dedans : villages) {
+      const d = Math.hypot((v.coord[0] - coord[0]) * EST, (v.coord[1] - coord[1]) * NORD)
+      if (d < proche.d) proche = { nom: v.nom, d }
+    }
+    return proche.nom
+  }
+
+  // le tracé, découpé de la même façon : [{ nom, de, a, propre }]
+  const secteurs = []
+  for (const c of communes) {
+    for (let m = c.de; m <= c.a; m += 100) {
+      const nom = village(c.nom, pointA(parcours, m))
+      const a = Math.min(m + 100, c.a)
+      const dernier = secteurs.at(-1)
+      const propre = traversee(c.nom)
+      if (dernier?.nom === nom && dernier.propre === propre && m - dernier.a <= 25) dernier.a = a
+      else secteurs.push({ nom, de: m, a, propre })
+    }
+  }
+  return { village, traversee, secteurs }
+}
+
+// Passages de la course près d'un village, tous tours compris : [{ de, a, morceaux }] en mètres.
+export function passagesVillage(j, nom) {
   // un tour, avec le raccord entre la fin du tracé et son début
   const tour = j.d.tours > 1 ? (j.parcours.longueur - j.tour) / (j.d.tours - 1) : j.tour
-  const bruts = Array.from({ length: j.d.tours }, (_, n) => (j.d.communes ?? []).filter((c) => c.nom === nom).map((c) => ({ de: c.de + n * tour, a: c.a + n * tour })))
-    .flat().filter((p) => p.de < j.fin).map((p) => ({ de: p.de, a: Math.min(p.a, j.fin) }))
+  const bruts = Array.from({ length: j.d.tours }, (_, n) => j.secteurs.filter((c) => c.nom === nom).map((c) => ({ ...c, de: c.de + n * tour, a: c.a + n * tour })))
+    .flat().filter((p) => p.de < j.fin).map((p) => ({ ...p, a: Math.min(p.a, j.fin) }))
   const reunis = []
   for (const p of bruts) {
     if (reunis.length && p.de - reunis.at(-1).a < COUPURE) {
       reunis.at(-1).a = p.a
       reunis.at(-1).morceaux.push(p)
-    } else reunis.push({ ...p, morceaux: [p] })
+    } else reunis.push({ de: p.de, a: p.a, morceaux: [p] })
   }
-  // moins de 100 m : la route longe la limite ou coupe un angle
-  return reunis.filter((p) => p.a - p.de >= 100)
+  return reunis
 }
 
 // --- Position d'un point
@@ -149,9 +192,12 @@ export async function situer(coords) {
     contours(coords),
     ...paquets.map((p) => objets('troncon_de_route', champs, p.map((c) => boite([c], CROISEMENT + 5)).join(' OR '))),
   ])
-  return coords.map((coord, i) => ({
-    commune: communes.find((c) => contient(c, coord))?.nom ?? null,
-    limite: communes.filter((c) => !contient(c, coord) && c.anneaux.some((a) => distance(coord, a) < LIMITE)).map((c) => c.nom),
-    position: decrire(coord, routes[Math.floor(i / 40)]),
-  }))
+  const pres = (c, coord) => c.anneaux.some((a) => distance(coord, a) < LIMITE)
+  return coords.map((coord, i) => {
+    const ici = communes.find((c) => contient(c, coord))
+    const limite = communes.filter((c) => !contient(c, coord) && pres(c, coord))
+    // au bord d'une ancienne commune sans autre voisine : de l'autre côté, c'est la commune mère
+    if (ici?.mere && !limite.length && pres(ici, coord)) limite.push(...communes.filter((c) => c.code === ici.mere))
+    return { commune: ici?.nom ?? null, limite: [...new Set(limite.map((c) => c.nom))], position: decrire(coord, routes[Math.floor(i / 40)]) }
+  })
 }

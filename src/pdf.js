@@ -302,7 +302,7 @@ export async function exporterVillages(fiches, { titre, nomFichier, avancement }
           tableau([{ titre: 'Point', x: 11, l: 34 }, { titre: 'Type', x: 47, l: 34 }, { titre: 'Position', x: 83, l: 94 }, { titre: 'Personnes', x: 179, l: 20, droite: true }],
             x.points.map((p) => ({ cellules: p.cellules, note: p.consigne })))
           doc.setFont('helvetica', 'bold').setFontSize(10).text([`${x.points.length} point${x.points.length > 1 ? 's' : ''}`, x.total].filter(Boolean).join(', '), 11, y + 1)
-        } else doc.setFont('helvetica', 'normal').setFontSize(10).text('Aucun point dans cette commune.', 11, y)
+        } else doc.setFont('helvetica', 'normal').setFontSize(10).text('Aucun point dans ce village.', 11, y)
         y += 14
       }
     }
